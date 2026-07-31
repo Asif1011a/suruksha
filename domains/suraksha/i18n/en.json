@@ -5,6 +5,13 @@
     "rule.digital_arrest": "No police force, court, or government agency arrests people over a phone call or demands payment to avoid arrest. This is a documented scam pattern known as \"digital arrest\".",
     "rule.lookalike_domain": "This message claims to be from a bank but links to a website that is not on that bank's official domain list.",
 
+    "pattern.urgency_pressure": "This message creates artificial time pressure to rush you into a decision -- a common pressure tactic in scams.",
+    "pattern.impersonates_authority": "This message claims to be from a bank, police, court, or government agency without the verification a real one would provide.",
+    "pattern.unsolicited_financial_offer": "This message offers an unexpected prize, refund, loan, or investment you did not ask for.",
+    "pattern.requests_sensitive_action": "This message asks you to share a credential, install remote-access software, or move money.",
+    "pattern.suspicious_link_or_contact": "This message asks you to click an unfamiliar link or call an unfamiliar number.",
+    "pattern.emotional_manipulation": "This message uses fear, guilt, or excitement to pressure a quick response instead of careful judgment.",
+
     "verdict.scam": "This looks like a scam.",
     "verdict.caution": "Some red flags were found. Proceed with caution.",
     "verdict.safe": "No red flags found in this message. This is not a guarantee that it is safe.",

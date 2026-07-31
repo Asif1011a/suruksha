@@ -10,6 +10,7 @@ dependencies = [
     "asyncpg>=0.29",
     "alembic>=1.13",
     "langgraph>=0.2",
+    "google-genai>=1.0",
 ]
 
 [project.optional-dependencies]
@@ -18,3 +19,5 @@ dev = ["pytest>=8.0", "pytest-asyncio>=0.24", "ruff>=0.6", "mypy>=1.11", "httpx>
 [tool.pytest.ini_options]
 pythonpath = ["."]
 asyncio_mode = "strict"
+markers = ["live: hits a real model API; needs MODEL_API_KEY, skipped by default"]
+addopts = "-m 'not live'"
