@@ -1,0 +1,10 @@
+{
+  "name": "Suraksha -- Fraud Message Checker",
+  "short_name": "Suraksha",
+  "description": "Paste a suspicious message and get a plain-language verdict and the correct official reporting channel.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1220",
+  "theme_color": "#0b1220",
+  "icons": []
+}
