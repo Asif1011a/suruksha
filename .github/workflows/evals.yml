@@ -1,0 +1,2 @@
+# M4 — CI gate: fail the build if false-negative rate rises vs. the previous commit.
+# See docs/suraksha-architecture.md §10.

@@ -1,0 +1,21 @@
+# Digital-arrest / impersonation-of-authority rulepack. Deterministic, no LLM.
+# See docs/suraksha-architecture.md §5.
+#
+# Both text_matches patterns are \b-anchored. The original architecture-doc example
+# used a bare "ed" alternative (short for "Enforcement Directorate"), which as an
+# unanchored regex fragment matches the substring "ed" inside ordinary words like
+# "shipped", "confirmed", or "delivered" -- combined with the second clause's "pay"
+# matching inside "payment", this produced false positives on plain delivery/payment
+# confirmation SMS. "ed" is spelled out as "enforcement directorate" instead of the
+# acronym, trading a small amount of recall (a bare "ED" mention alone no longer
+# fires this rule) for precision on everyday text.
+
+- id: R004_DIGITAL_ARREST
+  severity: critical
+  signal: malicious
+  confidence: 0.98
+  message_key: rule.digital_arrest
+  when:
+    all:
+      - text_matches: "\\b(police|cbi|enforcement directorate|court|customs|warrant|arrest)\\b"
+      - text_matches: "\\b(pay|transfer|fine|settlement|bail)\\b"

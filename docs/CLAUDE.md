@@ -1,0 +1,91 @@
+# SurakshaAgent — Project Instructions
+
+Multi-agent fraud protection assistant for India. A user pastes a suspicious message,
+screenshot, or call description and gets: a verdict, a plain-language reason, and the
+correct official reporting channel.
+
+Full design: `docs/ARCHITECTURE.md`. Read it before any structural change.
+
+---
+
+## Current milestone
+
+**M0 — rules engine only. No LLM calls anywhere in the codebase yet.**
+
+Do not add LLM agents, RAG, vision, or the API layer until M0 passes its tests.
+If a task seems to require an LLM at M0, stop and say so instead of adding one.
+
+Build order: M0 rules → M1 API+DB → M2 aggregator+router+UI → M3 pattern agent (first LLM)
+→ M4 evals+CI → M5 vision → M6 RAG → M7 multilingual.
+
+---
+
+## Hard architectural rules
+
+**1. `core/` must never import from `domains/`.**
+The Core is domain-agnostic and reused across future projects. Domain packs register
+themselves into the Core via `core/agents/registry.py`. If you find yourself adding a
+fraud-specific concept to `core/`, it belongs in `domains/suraksha/` instead.
+
+Sanity test: could a legal-assistant or medical-triage vertical be built by adding only
+a new folder under `domains/`? If not, the boundary has been broken.
+
+**2. Agents return `AgentFinding`. Never prose.**
+User-facing text is generated only at the `respond` node, from `Reason` codes via i18n
+keys. No agent ever returns an English sentence.
+
+**3. Agents never raise.**
+Catch everything. Return `signal="unknown"` with `error` populated. The system degrades;
+it does not crash.
+
+**4. The aggregator is deterministic arithmetic.**
+Never ask an LLM to fuse other agents' findings. A fired critical rule cannot be
+overruled by any model.
+
+**5. Failure biases toward caution.**
+If any agent returns `unknown`, the verdict floor is `CAUTION`, never `SAFE`.
+
+---
+
+## Safety-critical rules — do not violate
+
+**Reporting channels are hardcoded.**
+Every phone number and URL in any user-facing output must come from
+`domains/suraksha/constants.py::OFFICIAL_CHANNELS`. Never model-generated, never
+string-interpolated from user input. The output validator asserts this; do not weaken
+or bypass that assertion.
+
+**Never emit "100% safe" or any guarantee.**
+`SAFE` means "no red flags found". UI copy and i18n strings must reflect that.
+
+**Never request PIN, OTP, CVV, full card number, or account number** from the user,
+in any prompt, form field, or placeholder text. The app must model the behaviour it
+teaches.
+
+**No PII in logs or traces.**
+Run `core/guardrails/input_filters.py` redaction before anything reaches logging or
+LangSmith. Store `user_hash` (salted) only — never raw phone numbers or contacts.
+
+---
+
+## Conventions
+
+- Python 3.10+, `async` throughout, full type hints
+- Pydantic for all API boundaries; dataclasses for internal contracts
+- `ruff` + `mypy` clean before any commit
+- pytest; every rule in a rulepack needs at least one positive and one negative test
+- Rule IDs are stable and permanent (`R001_PIN_TO_RECEIVE`). Never renumber — they
+  appear in traces, evals, and stored case history.
+- Conventional commits (`feat:`, `fix:`, `test:`)
+- Secrets via `.env` only. Never commit keys. Keep `.claudeignore` current.
+
+---
+
+## Working style
+
+- Use plan mode for anything touching `core/`. Show the plan before editing.
+- Small commits, one milestone concern each.
+- Prefer deterministic code over an LLM call wherever it is possible. Speed, cost,
+  explainability, and zero hallucination all favour it.
+- When a design decision is ambiguous, ask rather than guess — the author needs to be
+  able to defend every architectural choice in this repo.

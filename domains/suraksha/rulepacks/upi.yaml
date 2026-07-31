@@ -1,0 +1,28 @@
+# UPI-fraud rulepack. Deterministic, no LLM. See docs/suraksha-architecture.md §5.
+#
+# R001 is adapted from the architecture doc's illustrative example: the original
+# excludes cases with `entity_present: merchant_verified`, an entity-extraction
+# condition that doesn't exist until the M2 normalize node. At M0 there is no
+# merchant-verification signal, so that exclusion is always trivially true and is
+# dropped rather than faked.
+#
+# The first group is \b-anchored: "pin"/"पिन" are 3 characters and would otherwise
+# match as a bare substring inside unrelated words (e.g. "spinning", "pinpoint") --
+# the same class of bug that caused R004's false positives on ordinary SMS.
+
+- id: R001_PIN_TO_RECEIVE
+  severity: critical
+  signal: malicious
+  confidence: 1.0
+  message_key: rule.pin_to_receive
+  when:
+    text_matches: "\\b(pin|पिन)\\b.{0,40}(receive|credit|refund|cashback)"
+
+- id: R002_SCREEN_SHARE
+  severity: critical
+  signal: malicious
+  confidence: 0.97
+  message_key: rule.screen_share
+  when:
+    any:
+      - text_contains_any: ["anydesk", "teamviewer", "quicksupport", "screen share"]

@@ -1,0 +1,28 @@
+# KYC-phishing / lookalike-domain rulepack. Deterministic, no LLM.
+# See docs/suraksha-architecture.md §5.
+#
+# R007 is adapted from the architecture doc's illustrative example: the original
+# condition `claims_bank: true` is an entity-extraction signal that doesn't exist
+# until the M2 normalize node. It is approximated here with a text_matches check
+# for bank/KYC-ish keywords, combined with url_domain_not_in against an inline
+# allowlist of official bank domains.
+#
+# The group is \b-anchored: "sbi"/"kyc" are 3 characters and would otherwise match
+# as a bare substring inside unrelated words -- the same class of bug that caused
+# R004's false positives on ordinary SMS.
+
+- id: R007_LOOKALIKE_DOMAIN
+  severity: high
+  signal: suspicious
+  confidence: 0.75
+  message_key: rule.lookalike_domain
+  when:
+    all:
+      - text_matches: "\\b(bank|sbi|hdfc|icici|axis|kyc)\\b"
+      - url_domain_not_in:
+          - sbi.co.in
+          - onlinesbi.sbi
+          - hdfcbank.com
+          - icicibank.com
+          - axisbank.com
+          - pnbindia.in
