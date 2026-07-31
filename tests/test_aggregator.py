@@ -1,15 +1,16 @@
 """Unit tests for the three fusion paths in core/orchestrator/aggregator.py:
 critical rule override, the unknown-floors-at-CAUTION fail-safe, and weighted
-arithmetic. "pattern"/"verification" findings are synthetic here -- those agents
-don't exist until M3/M6, but the aggregator itself is agent-count-agnostic.
+arithmetic. Findings are constructed directly here (not run through real agents)
+so the aggregator's own arithmetic is what's under test -- "verification" doesn't
+exist until M6, but the aggregator itself is agent-count-agnostic.
 """
 from __future__ import annotations
 
-from core.agents.base import AgentFinding
+from core.agents.base import AgentFinding, Signal
 from core.orchestrator.aggregator import aggregate
 
 
-def _finding(agent: str, signal: str, confidence: float) -> AgentFinding:
+def _finding(agent: str, signal: Signal, confidence: float) -> AgentFinding:
     return AgentFinding(
         agent=agent,
         signal=signal,

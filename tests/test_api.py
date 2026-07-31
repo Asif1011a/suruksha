@@ -74,6 +74,7 @@ def test_store_text_false_does_not_persist_text(monkeypatch) -> None:
             json={"text": "some sensitive message", "store_text": False},
         )
         case = _fetch_case(response.json()["case_id"])
+        assert case is not None
         assert case.raw_text is None
 
 
@@ -86,4 +87,5 @@ def test_store_text_true_persists_text(monkeypatch) -> None:
             json={"text": "some sensitive message", "store_text": True},
         )
         case = _fetch_case(response.json()["case_id"])
+        assert case is not None
         assert case.raw_text == "some sensitive message"

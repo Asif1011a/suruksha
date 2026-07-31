@@ -6,17 +6,18 @@ user input.
 """
 from __future__ import annotations
 
+from core.orchestrator.state import CaseState
 from domains.suraksha.constants import EVIDENCE_CHECKLIST, OFFICIAL_CHANNELS
 
 
-def _is_marketing(state: dict) -> bool:
+def _is_marketing(state: CaseState) -> bool:
     # No rule or agent currently classifies commercial spam -- that needs its own
     # signal (a rulepack, or a future agent), not invented here. Always False
     # until one exists, so this branch of route() is presently unreachable.
     return False
 
 
-def route(state: dict) -> dict:
+def route(state: CaseState) -> dict:
     if state.get("money_already_lost"):
         return {
             "primary": OFFICIAL_CHANNELS["financial_loss"],

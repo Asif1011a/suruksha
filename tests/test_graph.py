@@ -5,6 +5,7 @@ per-node timeout without needing a 2.5s-long test.
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import ClassVar
 
 import pytest
@@ -12,7 +13,10 @@ import pytest
 from core.agents.base import Agent, AgentFinding
 from core.orchestrator import graph as graph_module
 from core.orchestrator.graph import DomainConfig, build_graph
-from domains.suraksha.register import build_suraksha_graph
+from core.orchestrator.state import CaseState
+from domains.suraksha.agents.pattern_agent import PatternAgent
+from domains.suraksha.agents.rules_agent import RulesAgent
+from domains.suraksha.register import build_domain_config, build_suraksha_graph
 
 
 def _initial_state(text: str, money_already_lost: bool = False) -> dict:
@@ -34,14 +38,58 @@ async def test_graph_end_to_end_scam() -> None:
 
 
 @pytest.mark.asyncio
-async def test_graph_end_to_end_safe() -> None:
+async def test_graph_end_to_end_without_model_api_key_floors_at_caution() -> None:
+    # This uses the real production wiring (build_suraksha_graph), including the
+    # real PatternAgent with no injected model_caller. No MODEL_API_KEY is set in
+    # this environment, so the pattern agent legitimately returns signal="unknown"
+    # -- and per the aggregator's fail-safe, ANY unknown finding floors the verdict
+    # at CAUTION, even for an otherwise-benign message. That's not a bug: it's the
+    # system correctly refusing to claim SAFE when one of its agents isn't working.
     result = await build_suraksha_graph().ainvoke(
+        _initial_state("Rs.2,000 debited from A/c XX8891 on 12-03. Not you? Call 1800-425-3800.")
+    )
+    response = result["response"]
+    assert response["verdict"]["level"] == "CAUTION"
+    assert any(f.signal == "unknown" and f.agent == "pattern" for f in result["findings"])
+
+
+def _pattern_caller(signal: str, confidence: float, reason_codes: list[str] | None = None):
+    async def caller(system_prompt: str, text: str) -> str:
+        return json.dumps({"signal": signal, "confidence": confidence, "reason_codes": reason_codes or []})
+
+    return caller
+
+
+@pytest.mark.asyncio
+async def test_graph_safe_when_both_agents_configured_and_agree() -> None:
+    # With a working (mocked) pattern agent instead of the real one, the SAFE path
+    # this milestone previously tested via build_suraksha_graph() still holds --
+    # the CAUTION floor above is specifically about the *missing API key* in this
+    # environment, not a change in fusion behaviour once both agents are healthy.
+    agents = [RulesAgent(), PatternAgent(model_caller=_pattern_caller("benign", 0.1))]
+    graph = build_graph(agents, build_domain_config())
+
+    result = await graph.ainvoke(
         _initial_state("Rs.2,000 debited from A/c XX8891 on 12-03. Not you? Call 1800-425-3800.")
     )
     response = result["response"]
     assert response["verdict"]["level"] == "SAFE"
     assert response["reasons"] == []
     assert response["action_plan"]["primary"] is None
+
+
+@pytest.mark.asyncio
+async def test_graph_pattern_alone_can_drive_caution() -> None:
+    # No rule fires on this text, but the pattern agent flags it -- proving the
+    # aggregator genuinely fuses across agents rather than only ever reacting to
+    # the rules agent.
+    agents = [RulesAgent(), PatternAgent(model_caller=_pattern_caller("malicious", 1.0, ["P001_URGENCY_PRESSURE"]))]
+    graph = build_graph(agents, build_domain_config())
+
+    result = await graph.ainvoke(_initial_state("some ordinary-looking text with no rule match"))
+    response = result["response"]
+    assert response["verdict"]["level"] == "CAUTION"
+    assert any(r["code"] == "P001_URGENCY_PRESSURE" for r in response["reasons"])
 
 
 @pytest.mark.asyncio
@@ -54,7 +102,7 @@ class _SlowAgent(Agent):
     name = "rules"  # so the critical-override path stays inert; only "unknown" matters here
     handles: ClassVar[set[str]] = {"text"}
 
-    async def run(self, state: dict) -> AgentFinding:
+    async def run(self, state: CaseState) -> AgentFinding:
         await asyncio.sleep(0.3)
         return AgentFinding(agent=self.name, signal="malicious", confidence=1.0, reasons=[], evidence=[], latency_ms=300)
 
