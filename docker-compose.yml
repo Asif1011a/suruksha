@@ -1,1 +1,18 @@
-# M1 — Postgres service for the API layer. See docs/suraksha-architecture.md §9.
+# Postgres for persistence (see docs/suraksha-architecture.md §8-9). Uses the
+# pgvector/pgvector:pg16 image so the pgvector extension is already available for
+# M6's corpus_chunks table -- pgvector is unused until then, but switching base
+# images later would mean a data migration, so it's adopted now while it's free.
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: suraksha
+      POSTGRES_PASSWORD: suraksha
+      POSTGRES_DB: suraksha
+    ports:
+      - "5432:5432"
+    volumes:
+      - suraksha_pgdata:/var/lib/postgresql/data
+
+volumes:
+  suraksha_pgdata:

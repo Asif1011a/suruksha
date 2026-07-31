@@ -1,0 +1,73 @@
+"""Endpoint round-trip against an in-memory SQLite test DB, and the store_text
+contract: raw text is persisted only when the caller opts in.
+"""
+from __future__ import annotations
+
+import asyncio
+import uuid
+
+from fastapi.testclient import TestClient
+
+from api.main import NOTE, app
+from core.memory.models import Case
+
+
+def _fetch_case(case_id: str) -> Case | None:
+    async def _get() -> Case | None:
+        async with app.state.sessionmaker() as session:
+            return await session.get(Case, uuid.UUID(case_id))
+
+    return asyncio.run(_get())
+
+
+def test_healthz(monkeypatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+    with TestClient(app) as client:
+        response = client.get("/healthz")
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok"}
+
+
+def test_check_endpoint_round_trip(monkeypatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+    monkeypatch.setenv("USER_HASH_SALT", "test-salt")
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/check",
+            json={"text": "Enter your UPI PIN to receive the refund of Rs 500"},
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["signal"] == "malicious"
+        assert any(r["code"] == "R001_PIN_TO_RECEIVE" for r in body["reasons"])
+        assert body["note"] == NOTE
+
+        case = _fetch_case(body["case_id"])
+        assert case is not None
+        assert case.trace_id == body["trace_id"]
+        assert case.user_hash  # non-empty, never the raw client_id
+
+
+def test_store_text_false_does_not_persist_text(monkeypatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/check",
+            json={"text": "some sensitive message", "store_text": False},
+        )
+        case = _fetch_case(response.json()["case_id"])
+        assert case.raw_text is None
+
+
+def test_store_text_true_persists_text(monkeypatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/check",
+            json={"text": "some sensitive message", "store_text": True},
+        )
+        case = _fetch_case(response.json()["case_id"])
+        assert case.raw_text == "some sensitive message"
