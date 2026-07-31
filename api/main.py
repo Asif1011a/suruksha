@@ -1,9 +1,10 @@
 """FastAPI app exposing POST /v1/check and GET /healthz. Zero LLM. See
 docs/suraksha-architecture.md §9.
 
-Deliberately does not build the aggregator or a SCAM/CAUTION/SAFE verdict --
-/v1/check returns the rules agent's raw AgentFinding, same as the CLI, with the
-same "no cross-agent aggregation until M2" note. That fusion logic is M2.
+/v1/check now runs the full M2 graph (aggregator + reporting router + i18n +
+output validator) and returns the fused SCAM/CAUTION/SAFE verdict, resolved
+reasons, and an action plan -- the M1 "no cross-agent aggregation until M2"
+caveat is gone.
 """
 from __future__ import annotations
 
@@ -18,12 +19,9 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.schemas import CheckRequest, CheckResponse, EvidenceOut, ReasonOut
-from core.agents import registry
+from api.schemas import CheckRequest, CheckResponse
 from core.memory.repo import create_case, init_models, make_engine, make_sessionmaker
-from domains.suraksha.agents.rules_agent import RulesAgent
-
-NOTE = "rules-agent signal only -- no cross-agent aggregation until M2"
+from domains.suraksha.register import build_suraksha_graph
 
 # Falls back to a random per-process salt if unset, so user_hash stays stable for
 # the life of one running process. Production deployments must set USER_HASH_SALT
@@ -45,9 +43,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await init_models(engine)
     app.state.engine = engine
     app.state.sessionmaker = make_sessionmaker(engine)
-
-    registry.clear()
-    registry.register(RulesAgent())
+    app.state.graph = build_suraksha_graph()
 
     yield
 
@@ -72,29 +68,35 @@ async def check(
     payload: CheckRequest, session: AsyncSession = Depends(get_session)  # noqa: B008 -- FastAPI DI idiom
 ) -> CheckResponse:
     start = time.perf_counter()
-    finding = await registry.get("rules").run({"extracted_text": payload.text})
 
-    trace_id = str(uuid.uuid4())
+    result = await app.state.graph.ainvoke(
+        {
+            "raw_input": {"kind": "text", "text": payload.text, "image_ref": None},
+            "money_already_lost": payload.money_already_lost,
+        }
+    )
+
     user_hash = _hash_user(payload.client_id)
     raw_text = payload.text if payload.store_text else None
     latency_ms = int((time.perf_counter() - start) * 1000)
 
     case = await create_case(
         session,
+        case_id=uuid.UUID(result["case_id"]),
         user_hash=user_hash,
-        trace_id=trace_id,
+        trace_id=result["trace_id"],
         raw_text=raw_text,
         latency_ms=latency_ms,
-        finding=finding,
+        findings=result["findings"],
+        verdict=result["verdict"],
     )
 
+    response = result["response"]
     return CheckResponse(
         case_id=str(case.id),
-        trace_id=trace_id,
-        signal=finding.signal,
-        confidence=finding.confidence,
-        reasons=[ReasonOut(code=r.code, message_key=r.message_key, params=r.params) for r in finding.reasons],
-        evidence=[EvidenceOut(source=e.source, url=e.url, excerpt=e.excerpt) for e in finding.evidence],
-        error=finding.error,
-        note=NOTE,
+        trace_id=result["trace_id"],
+        verdict=response["verdict"],
+        verdict_message=response["verdict_message"],
+        reasons=response["reasons"],
+        action_plan=response["action_plan"],
     )

@@ -1,35 +1,44 @@
 """Pydantic request/response models for the API layer (see docs/suraksha-architecture.md §9)."""
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 class CheckRequest(BaseModel):
     text: str
     client_id: str | None = None
     store_text: bool = False
+    money_already_lost: bool = False
+
+
+class VerdictOut(BaseModel):
+    level: str
+    score: float | None
 
 
 class ReasonOut(BaseModel):
     code: str
-    message_key: str
-    params: dict = Field(default_factory=dict)
+    message: str
 
 
-class EvidenceOut(BaseModel):
-    source: str
+class ChannelOut(BaseModel):
+    name: str
+    phone: str | None = None
     url: str | None = None
-    excerpt: str | None = None
+    urgency: str | None = None
+    note_key: str | None = None
+
+
+class ActionPlanOut(BaseModel):
+    primary: ChannelOut | None
+    secondary: ChannelOut | None
+    checklist: list[str]
 
 
 class CheckResponse(BaseModel):
     case_id: str
     trace_id: str
-    # Raw rules-agent AgentFinding.signal -- not a fused SCAM/CAUTION/SAFE verdict.
-    # The aggregator that produces those levels is M2.
-    signal: str
-    confidence: float
+    verdict: VerdictOut
+    verdict_message: str
     reasons: list[ReasonOut]
-    evidence: list[EvidenceOut]
-    error: str | None = None
-    note: str
+    action_plan: ActionPlanOut

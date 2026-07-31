@@ -8,7 +8,7 @@ import uuid
 
 from fastapi.testclient import TestClient
 
-from api.main import NOTE, app
+from api.main import app
 from core.memory.models import Case
 
 
@@ -28,7 +28,7 @@ def test_healthz(monkeypatch) -> None:
         assert response.json() == {"status": "ok"}
 
 
-def test_check_endpoint_round_trip(monkeypatch) -> None:
+def test_check_endpoint_returns_fused_verdict(monkeypatch) -> None:
     monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
     monkeypatch.setenv("USER_HASH_SALT", "test-salt")
 
@@ -39,14 +39,30 @@ def test_check_endpoint_round_trip(monkeypatch) -> None:
         )
         assert response.status_code == 200
         body = response.json()
-        assert body["signal"] == "malicious"
+        assert body["verdict"]["level"] == "SCAM"
         assert any(r["code"] == "R001_PIN_TO_RECEIVE" for r in body["reasons"])
-        assert body["note"] == NOTE
+        assert body["action_plan"]["primary"]["url"] == "https://sancharsaathi.gov.in/sfc"
+        # M1's raw-signal caveat is gone from the M2 response shape.
+        assert "note" not in body
+        assert "signal" not in body
 
         case = _fetch_case(body["case_id"])
         assert case is not None
         assert case.trace_id == body["trace_id"]
+        assert case.verdict_level == "SCAM"
         assert case.user_hash  # non-empty, never the raw client_id
+
+
+def test_check_endpoint_money_already_lost(monkeypatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/check",
+            json={"text": "irrelevant text", "money_already_lost": True},
+        )
+        body = response.json()
+        assert body["action_plan"]["primary"]["phone"] == "1930"
 
 
 def test_store_text_false_does_not_persist_text(monkeypatch) -> None:

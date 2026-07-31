@@ -1,0 +1,20 @@
+{
+  "en": {
+    "rule.pin_to_receive": "A legitimate refund, cashback, or payment never requires you to share your UPI PIN. Entering your PIN authorizes money to leave your account, not enter it.",
+    "rule.screen_share": "No genuine bank, UPI app, or government agency will ever ask you to install a remote screen-sharing app like AnyDesk or TeamViewer.",
+    "rule.digital_arrest": "No police force, court, or government agency arrests people over a phone call or demands payment to avoid arrest. This is a documented scam pattern known as \"digital arrest\".",
+    "rule.lookalike_domain": "This message claims to be from a bank but links to a website that is not on that bank's official domain list.",
+
+    "verdict.scam": "This looks like a scam.",
+    "verdict.caution": "Some red flags were found. Proceed with caution.",
+    "verdict.safe": "No red flags found in this message. This is not a guarantee that it is safe.",
+
+    "checklist.call_log_screenshot": "Screenshot of the call log",
+    "checklist.messages": "Copies of all messages or SMS from the sender",
+    "checklist.upi_confirmation": "UPI transaction confirmation screenshot",
+    "checklist.bank_debit_alert": "Bank debit alert SMS or notification",
+    "checklist.do_not_delete_until_ack": "Keep all of this evidence until you receive an acknowledgment number from the helpline",
+
+    "note.dnd_three_day_window": "It can take up to three days for a Do Not Disturb registration to take effect."
+  }
+}

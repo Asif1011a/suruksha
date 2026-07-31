@@ -30,3 +30,20 @@ EVIDENCE_CHECKLIST = [
     "checklist.bank_debit_alert",
     "checklist.do_not_delete_until_ack",
 ]
+
+# Served instead of the assembled response when core/guardrails/output_validator.py
+# rejects it -- e.g. a phone/url appeared that isn't in OFFICIAL_CHANNELS. Written by
+# hand, not derived from anything dynamic, so it can't itself fail validation.
+STATIC_FALLBACK_RESPONSE = {
+    "verdict": {"level": "CAUTION", "score": None},
+    "verdict_message": (
+        "We couldn't safely complete this check. Treat the message with caution and "
+        "use the official channel below if you want to report it."
+    ),
+    "reasons": [],
+    "action_plan": {
+        "primary": OFFICIAL_CHANNELS["suspected_fraud_comm"],
+        "secondary": None,
+        "checklist": [],
+    },
+}

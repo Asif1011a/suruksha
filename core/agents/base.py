@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import ClassVar, Literal
+
+from core.orchestrator.state import CaseState
 
 Signal = Literal["benign", "suspicious", "malicious", "unknown"]
 
@@ -34,8 +36,8 @@ class AgentFinding:
 
 
 class Agent(ABC):
-    name: str
-    handles: set[str]
+    name: ClassVar[str]
+    handles: ClassVar[set[str]]
 
     @abstractmethod
-    async def run(self, state: "CaseState") -> AgentFinding: ...
+    async def run(self, state: CaseState) -> AgentFinding: ...

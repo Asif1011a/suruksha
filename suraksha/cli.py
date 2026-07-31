@@ -1,42 +1,61 @@
-"""`python -m suraksha check "<message>"` -- runs the rules agent and prints its finding."""
+"""`python -m suraksha check "<message>"` -- runs the full M2 graph and prints the
+fused verdict, resolved reasons, and reporting channel. Not asked for explicitly
+in the M2 request, but kept in step with POST /v1/check so the CLI and API give
+consistent answers for the same input instead of one still showing the old
+single-agent M1 behavior.
+"""
 from __future__ import annotations
 
 import argparse
 import asyncio
 
-from core.agents import registry
-from domains.suraksha.agents.rules_agent import RulesAgent
+from domains.suraksha.register import build_suraksha_graph
 
 
-def _build_state(message: str) -> dict:
-    return {"extracted_text": message}
+def _build_input(message: str, money_already_lost: bool) -> dict:
+    return {
+        "raw_input": {"kind": "text", "text": message, "image_ref": None},
+        "money_already_lost": money_already_lost,
+    }
 
 
-async def _run_check(message: str) -> int:
-    registry.clear()
-    registry.register(RulesAgent())
-    finding = await registry.get("rules").run(_build_state(message))
+async def _run_check(message: str, money_already_lost: bool) -> int:
+    graph = build_suraksha_graph()
+    result = await graph.ainvoke(_build_input(message, money_already_lost))
+    response = result["response"]
 
-    print(f"verdict: {finding.signal.upper()} (confidence {finding.confidence:.2f})")
-    print("note: rules-agent signal only -- no cross-agent aggregation until M2")
-    if finding.error:
-        print(f"error: {finding.error}")
-    if not finding.reasons:
+    print(f"verdict: {response['verdict']['level']} -- {response['verdict_message']}")
+    if not response["reasons"]:
         print("fired rules: none")
     else:
         print("fired rules:")
-        for reason in finding.reasons:
-            print(f"  - {reason.code}: {reason.message_key}")
+        for reason in response["reasons"]:
+            print(f"  - {reason['code']}: {reason['message']}")
+
+    primary = response["action_plan"]["primary"]
+    if primary:
+        contact = primary["name"]
+        if primary.get("phone"):
+            contact += f", phone {primary['phone']}"
+        if primary.get("url"):
+            contact += f", {primary['url']}"
+        print(f"report to: {contact}")
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="suraksha")
     sub = parser.add_subparsers(dest="command", required=True)
-    check = sub.add_parser("check", help="Check a message against the rules engine")
+    check = sub.add_parser("check", help="Check a message against the full pipeline")
     check.add_argument("message")
+    check.add_argument(
+        "--money-lost",
+        action="store_true",
+        dest="money_already_lost",
+        help="You have already lost money as a result of this message",
+    )
     args = parser.parse_args(argv)
 
     if args.command == "check":
-        return asyncio.run(_run_check(args.message))
+        return asyncio.run(_run_check(args.message, args.money_already_lost))
     return 1

@@ -44,37 +44,42 @@ def _serialize(items: list) -> list[dict]:
 async def create_case(
     session: AsyncSession,
     *,
+    case_id: uuid.UUID,
     user_hash: str,
     trace_id: str,
     raw_text: str | None,
     latency_ms: int,
-    finding: AgentFinding,
+    findings: list[AgentFinding],
+    verdict: dict | None,
     input_kind: str = "text",
 ) -> Case:
     case = Case(
-        id=uuid.uuid4(),
+        id=case_id,
         user_hash=user_hash,
         input_kind=input_kind,
         raw_text=raw_text,
         latency_ms=latency_ms,
         trace_id=trace_id,
+        verdict_level=verdict.get("level") if verdict else None,
+        verdict_score=verdict.get("score") if verdict else None,
     )
     session.add(case)
     await session.flush()
 
-    session.add(
-        Finding(
-            case_id=case.id,
-            agent=finding.agent,
-            signal=finding.signal,
-            confidence=finding.confidence,
-            reasons=_serialize(finding.reasons),
-            evidence=_serialize(finding.evidence),
-            latency_ms=finding.latency_ms,
+    for finding in findings:
+        session.add(
+            Finding(
+                case_id=case.id,
+                agent=finding.agent,
+                signal=finding.signal,
+                confidence=finding.confidence,
+                reasons=_serialize(finding.reasons),
+                evidence=_serialize(finding.evidence),
+                latency_ms=finding.latency_ms,
+            )
         )
-    )
-    for reason in finding.reasons:
-        session.add(RuleFired(case_id=case.id, rule_id=reason.code))
+        for reason in finding.reasons:
+            session.add(RuleFired(case_id=case.id, rule_id=reason.code))
 
     await session.commit()
     await session.refresh(case)
