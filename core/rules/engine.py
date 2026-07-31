@@ -4,13 +4,17 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import get_args
 from urllib.parse import urlparse
 
 import yaml
 
+from core.agents.base import Signal
+
 _URL_RE = re.compile(r"https?://\S+")
 
 _LEAF_KEYS = {"text_matches", "text_contains_any", "url_domain_not_in"}
+_VALID_SIGNALS = set(get_args(Signal))
 
 # Matches a parenthesized, non-nested alternation group, capturing an optional
 # literal \b immediately before/after it (the `\b(a|b|c)\b` anchoring idiom).
@@ -22,7 +26,7 @@ _MIN_UNANCHORED_BRANCH_LEN = 4
 class FiredRule:
     id: str
     severity: str
-    signal: str
+    signal: Signal
     confidence: float
     message_key: str
     source_file: str
@@ -86,6 +90,10 @@ def load_rulepack(path: str | Path) -> list[dict]:
     with open(path, encoding="utf-8") as f:
         rules = yaml.safe_load(f) or []
     for rule in rules:
+        if rule["signal"] not in _VALID_SIGNALS:
+            raise ValueError(
+                f"{rule['id']}: signal {rule['signal']!r} is not one of {sorted(_VALID_SIGNALS)}"
+            )
         _validate_condition(rule["when"], rule["id"])
         rule["_source_file"] = path.name
     return rules

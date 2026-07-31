@@ -55,6 +55,16 @@ _ANCHORED_SHORT_BRANCH_YAML = r"""
     text_matches: "\\b(ed|foo)\\b"
 """
 
+_INVALID_SIGNAL_YAML = """
+- id: R903_BAD_SIGNAL
+  severity: high
+  signal: malicous
+  confidence: 0.5
+  message_key: rule.bad_signal
+  when:
+    text_matches: "foo"
+"""
+
 
 def test_unknown_condition_key_raises(tmp_path) -> None:
     bad_file = tmp_path / "bad.yaml"
@@ -79,3 +89,10 @@ def test_unanchored_short_alternation_branch_raises(tmp_path) -> None:
 def test_anchored_short_alternation_branch_is_allowed(tmp_path) -> None:
     (tmp_path / "anchored.yaml").write_text(_ANCHORED_SHORT_BRANCH_YAML, encoding="utf-8")
     load_rulepacks(tmp_path)  # must not raise
+
+
+def test_invalid_signal_raises(tmp_path) -> None:
+    bad_file = tmp_path / "bad_signal.yaml"
+    bad_file.write_text(_INVALID_SIGNAL_YAML, encoding="utf-8")
+    with pytest.raises(ValueError, match="malicous"):
+        load_rulepack(bad_file)

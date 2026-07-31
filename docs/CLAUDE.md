@@ -76,6 +76,15 @@ LangSmith. Store `user_hash` (salted) only — never raw phone numbers or contac
 - pytest; every rule in a rulepack needs at least one positive and one negative test
 - Rule IDs are stable and permanent (`R001_PIN_TO_RECEIVE`). Never renumber — they
   appear in traces, evals, and stored case history.
+- `text_matches` patterns are checked at rulepack load time for short (<4 char)
+  alternation branches without a `\b(...)\b` anchor — an unanchored short branch like
+  "ed" matches as a bare substring of ordinary words ("shipped", "confirmed") and was
+  the cause of R004's original false positives. `text_contains_any` gets no equivalent
+  validator: it's a plain case-insensitive substring check with no regex/alternation
+  syntax to parse, so there's no structural anchor to verify. Its safety instead comes
+  from picking distinctive multi-word strings (`"anydesk"`, `"screen share"`) and from
+  `tests/test_hard_negatives.py`, which is the actual backstop against any
+  `text_contains_any` keyword collision on ordinary text.
 - Conventional commits (`feat:`, `fix:`, `test:`)
 - Secrets via `.env` only. Never commit keys. Keep `.claudeignore` current.
 
