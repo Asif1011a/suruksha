@@ -76,3 +76,31 @@ def test_all_benign_is_safe() -> None:
     verdict = aggregate(findings)
     assert verdict.level == "SAFE"
     assert verdict.driver == "fusion"
+
+
+def test_r007_alone_yields_caution() -> None:
+    # Before normalization, a lone "rules" finding (weight 0.5 of a 1.0 total across
+    # all three agents) could never cross the 0.35 CAUTION threshold on its own --
+    # R007's real signal/confidence (suspicious/0.75) maxed out at 0.5*0.5*0.75=0.1875.
+    # Normalized by the single participating agent's own weight, it's 0.375: over the
+    # threshold, as a fired suspicious rule should be.
+    findings = [_finding("rules", "suspicious", 0.75)]
+    verdict = aggregate(findings)
+    assert verdict.score == 0.375
+    assert verdict.level == "CAUTION"
+    assert verdict.driver == "fusion"
+
+
+def test_three_agent_weighted_score_unchanged_by_normalization() -> None:
+    # When all three agents participate, their weights already sum to 1.0, so
+    # normalizing by total_weight is a no-op -- this pins that the fix doesn't
+    # change scoring once/if pattern and verification exist alongside rules.
+    findings = [
+        _finding("rules", "suspicious", 0.8),
+        _finding("pattern", "malicious", 0.9),
+        _finding("verification", "suspicious", 0.7),
+    ]
+    verdict = aggregate(findings)
+    pre_normalization_score = 0.5 * 0.5 * 0.8 + 0.3 * 1.0 * 0.9 + 0.2 * 0.5 * 0.7
+    assert verdict.score == pre_normalization_score
+    assert verdict.level == "CAUTION"

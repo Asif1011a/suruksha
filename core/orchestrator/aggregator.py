@@ -51,13 +51,28 @@ def aggregate(findings: list[AgentFinding]) -> Verdict:
     ):
         return Verdict(level="SCAM", score=1.0, driver="rules")
 
-    # 2. Fail-safe: if any agent errored, we cannot say SAFE.
+    # 2. Fail-safe: if any agent errored, we cannot say SAFE. Independent of the score
+    #    normalization below -- an unknown finding still floors the verdict even though
+    #    it no longer contributes to (or dilutes) the weighted score itself.
     floor: VerdictLevel = "CAUTION" if any(f.signal == "unknown" for f in findings) else "SAFE"
 
-    # 3. Weighted fusion of the rest.
-    score = sum(
-        w * signal_value(f.signal) * f.confidence for f in findings if (w := _WEIGHTS.get(f.agent)) is not None
-    )
+    # 3. Weighted fusion of the rest, normalized by the summed weight of the agents
+    #    that actually participated. Without this, a lone "rules" finding (weight 0.5
+    #    out of a 1.0 total across all three agents) could never mathematically cross
+    #    the 0.35/0.70 thresholds calibrated for a full three-agent system -- e.g. a
+    #    single suspicious/0.75 rules finding maxes out at 0.5*0.5*1.0=0.25. Excluding
+    #    "unknown" findings from the denominator too means a failed agent doesn't drag
+    #    down the confident agents' normalized average; the floor above already covers
+    #    the failure case.
+    weighted_sum = 0.0
+    total_weight = 0.0
+    for f in findings:
+        weight = _WEIGHTS.get(f.agent)
+        if weight is None or f.signal == "unknown":
+            continue
+        weighted_sum += weight * signal_value(f.signal) * f.confidence
+        total_weight += weight
+    score = weighted_sum / total_weight if total_weight > 0 else 0.0
 
     level: VerdictLevel
     if score >= _SCAM_SCORE_THRESHOLD:
