@@ -105,3 +105,37 @@ def test_three_agent_weighted_score_unchanged_by_normalization() -> None:
     pre_normalization_score = 0.5 * 0.5 * 0.8 + 0.3 * 1.0 * 0.9 + 0.2 * 0.5 * 0.7
     assert verdict.score == pre_normalization_score
     assert verdict.level == "CAUTION"
+
+
+def test_benign_finding_cannot_cancel_a_suspicious_one() -> None:
+    # Before BENIGN_WEIGHT_MULTIPLIER, pattern's full weight (0.3) counted toward
+    # the denominator even though it contributed nothing to the numerator, diluting
+    # rules' suspicious finding below CAUTION. With the discount: numerator stays
+    # 0.5*0.5*0.9=0.225, but the denominator is now 0.5 + (0.3*0.3)=0.59 instead of
+    # 0.8 -- score 0.381, over the 0.35 threshold.
+    findings = [_finding("rules", "suspicious", 0.9), _finding("pattern", "benign", 0.1)]
+    verdict = aggregate(findings)
+    assert verdict.level == "CAUTION"
+    assert verdict.driver == "fusion"
+
+
+def test_all_benign_still_yields_safe_with_multiplier() -> None:
+    # The multiplier changes how much benign findings dilute *other* agents'
+    # signal; it doesn't manufacture suspicion out of nothing when every agent
+    # agrees the message is benign. Numerator is 0 regardless of the discounted
+    # denominator, so this must still land on SAFE.
+    findings = [_finding("rules", "benign", 0.2), _finding("pattern", "benign", 0.9)]
+    verdict = aggregate(findings)
+    assert verdict.level == "SAFE"
+    assert verdict.driver == "fusion"
+
+
+def test_critical_override_still_wins_over_a_benign_finding() -> None:
+    # The critical-rule-override path runs before the weighted-fusion section
+    # entirely, so BENIGN_WEIGHT_MULTIPLIER must have zero effect on it even when
+    # another agent's benign finding is present alongside the critical one.
+    findings = [_finding("rules", "malicious", 1.0), _finding("pattern", "benign", 0.1)]
+    verdict = aggregate(findings)
+    assert verdict.level == "SCAM"
+    assert verdict.score == 1.0
+    assert verdict.driver == "rules"

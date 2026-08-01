@@ -27,6 +27,17 @@ _SIGNAL_VALUES: dict[Signal, float] = {
 # (M3) and "verification" (M6) will start contributing once those agents land.
 _WEIGHTS = {"rules": 0.5, "pattern": 0.3, "verification": 0.2}
 
+# A benign vote's own numerator contribution is already 0 (signal_value("benign")
+# is 0), but its full weight still counted toward the denominator -- meaning a
+# confidently-benign agent could dilute a genuinely suspicious finding from another
+# agent down past the CAUTION floor. That's backwards: a missed scam costs someone
+# their savings, a false alarm costs a moment of annoyance (the same asymmetry
+# behind FN_WEIGHT=5.0 in core/evals/metrics.py). So a benign finding's weight is
+# discounted before it enters either side of the fraction -- it still moderates the
+# score (an agent that actively disagrees is informative), it just can no longer
+# single-handedly cancel out suspicion that another agent raised.
+BENIGN_WEIGHT_MULTIPLIER = 0.3
+
 _CRITICAL_CONFIDENCE_THRESHOLD = 0.95
 _SCAM_SCORE_THRESHOLD = 0.70
 _CAUTION_SCORE_THRESHOLD = 0.35
@@ -70,6 +81,8 @@ def aggregate(findings: list[AgentFinding]) -> Verdict:
         weight = _WEIGHTS.get(f.agent)
         if weight is None or f.signal == "unknown":
             continue
+        if f.signal == "benign":
+            weight *= BENIGN_WEIGHT_MULTIPLIER
         weighted_sum += weight * signal_value(f.signal) * f.confidence
         total_weight += weight
     score = weighted_sum / total_weight if total_weight > 0 else 0.0
