@@ -67,6 +67,20 @@ def aggregate(findings: list[AgentFinding]) -> Verdict:
     #    it no longer contributes to (or dilutes) the weighted score itself.
     floor: VerdictLevel = "CAUTION" if any(f.signal == "unknown" for f in findings) else "SAFE"
 
+    # 2b. Safety property, not a tuning constant: if every agent that actually
+    #     returned a result (excluding "unknown") independently calls a message
+    #     suspicious or worse, that can never be reported as SAFE -- regardless
+    #     of what the weighted score alone would say. Two agents agreeing
+    #     something is wrong is itself evidence, even if both are individually
+    #     low-confidence; the weighted-fusion thresholds below were calibrated
+    #     for a system with more agents than currently exist and can otherwise
+    #     under-score a case no single agent disagreed with. `all()` is
+    #     vacuously true on an empty list, so this is guarded by `participating`
+    #     to avoid floor-CAUTION-ing a case where every agent was unknown.
+    participating = [f for f in findings if f.signal != "unknown"]
+    if participating and all(f.signal in ("suspicious", "malicious") for f in participating):
+        floor = "CAUTION"
+
     # 3. Weighted fusion of the rest, normalized by the summed weight of the agents
     #    that actually participated. Without this, a lone "rules" finding (weight 0.5
     #    out of a 1.0 total across all three agents) could never mathematically cross

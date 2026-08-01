@@ -139,3 +139,47 @@ def test_critical_override_still_wins_over_a_benign_finding() -> None:
     assert verdict.level == "SCAM"
     assert verdict.score == 1.0
     assert verdict.driver == "rules"
+
+
+def test_unanimous_suspicion_floors_at_caution_even_below_threshold() -> None:
+    # Two agents, both low-confidence suspicious, no one benign or unknown.
+    # Weighted score alone: (0.3*0.5*0.05 + 0.2*0.5*0.05) / (0.3+0.2) = 0.025 --
+    # nowhere near the 0.35 CAUTION threshold. But every agent that returned a
+    # result called it suspicious, and that agreement is itself a safety-relevant
+    # signal the score alone doesn't capture -- this must not be SAFE.
+    findings = [_finding("pattern", "suspicious", 0.05), _finding("verification", "suspicious", 0.05)]
+    verdict = aggregate(findings)
+    assert verdict.score == 0.025
+    assert verdict.level == "CAUTION"
+    assert verdict.driver == "fusion"
+
+
+def test_mixed_suspicious_and_benign_still_follows_normal_fusion() -> None:
+    # One agent disagrees (benign), so this is NOT unanimous suspicion -- the
+    # floor must not fire, and a low weighted score should still land on SAFE,
+    # same as before this change.
+    findings = [_finding("rules", "suspicious", 0.1), _finding("pattern", "benign", 0.9)]
+    verdict = aggregate(findings)
+    assert verdict.level == "SAFE"
+    assert verdict.driver == "fusion"
+
+
+def test_all_benign_unaffected_by_unanimous_suspicion_floor() -> None:
+    # Every agent agreeing "benign" is the opposite of unanimous suspicion --
+    # the new floor must never manufacture CAUTION out of universal agreement
+    # that a message is fine.
+    findings = [_finding("rules", "benign", 0.9), _finding("pattern", "benign", 0.9)]
+    verdict = aggregate(findings)
+    assert verdict.level == "SAFE"
+    assert verdict.driver == "fusion"
+
+
+def test_critical_override_unaffected_by_unanimous_suspicion_floor() -> None:
+    # A critical rule fire must still short-circuit straight to SCAM before the
+    # unanimous-suspicion floor (or any other floor logic) is even evaluated,
+    # even when a second agent's own finding would separately satisfy it.
+    findings = [_finding("rules", "malicious", 1.0), _finding("pattern", "suspicious", 0.9)]
+    verdict = aggregate(findings)
+    assert verdict.level == "SCAM"
+    assert verdict.score == 1.0
+    assert verdict.driver == "rules"

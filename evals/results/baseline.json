@@ -1,41 +1,42 @@
 {
-  "git_sha": "1125dd9",
+  "git_sha": "d272297",
   "mode": "mock-llm",
-  "timestamp": "2026-08-01T04:20:13Z",
-  "n_cases": 120,
+  "mock_error_rate": 0.1,
+  "timestamp": "2026-08-01T10:56:59Z",
+  "n_cases": 126,
   "overall": {
-    "n": 120,
-    "tp": 35,
+    "n": 126,
+    "tp": 73,
     "fp": 0,
-    "fn": 37,
+    "fn": 5,
     "tn": 48,
     "precision": 1.0,
-    "recall": 0.4861111111111111,
-    "f1": 0.6542056074766355,
-    "weighted_cost": 185.0
+    "recall": 0.9358974358974359,
+    "f1": 0.9668874172185431,
+    "weighted_cost": 25.0
   },
   "categories": {
     "upi_pin": {
-      "n": 24,
-      "tp": 12,
+      "n": 30,
+      "tp": 27,
       "fp": 0,
-      "fn": 12,
+      "fn": 3,
       "tn": 0,
       "precision": 1.0,
-      "recall": 0.5,
-      "f1": 0.6666666666666666,
-      "weighted_cost": 60.0
+      "recall": 0.9,
+      "f1": 0.9473684210526316,
+      "weighted_cost": 15.0
     },
     "kyc_phishing": {
       "n": 24,
-      "tp": 0,
+      "tp": 23,
       "fp": 0,
-      "fn": 24,
+      "fn": 1,
       "tn": 0,
-      "precision": null,
-      "recall": 0.0,
-      "f1": null,
-      "weighted_cost": 120.0
+      "precision": 1.0,
+      "recall": 0.9583333333333334,
+      "f1": 0.9787234042553191,
+      "weighted_cost": 5.0
     },
     "digital_arrest": {
       "n": 24,
@@ -82,6 +83,6 @@
       "weighted_cost": 0.0
     }
   },
-  "p95_latency_ms": 35.0,
-  "false_negative_rate": 0.5138888888888888
+  "p95_latency_ms": 11.0,
+  "false_negative_rate": 0.0641025641025641
 }
