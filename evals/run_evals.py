@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import dataclasses
 import hashlib
 import json
 import os
@@ -47,6 +48,7 @@ from core.evals.metrics import (
     p95_latency_ms,
 )
 from core.orchestrator.graph import build_graph
+from core.vision.extract import PNG_MAGIC
 from domains.suraksha.agents.pattern_agent import PatternAgent
 from domains.suraksha.agents.rules_agent import RulesAgent
 from domains.suraksha.register import build_domain_config
@@ -129,15 +131,36 @@ def _git_sha() -> str:
         return "unknown"
 
 
+async def _mock_vision_caller(system_prompt: str, image_bytes: bytes, mime_type: str) -> str:
+    # Golden image cases carry their stand-in "extracted text" as PNG_MAGIC +
+    # UTF-8-encoded fake image bytes (see core/evals/harness.py::_raw_input_for
+    # for why the real magic-byte prefix is required) -- strip the prefix and
+    # decode the rest, simulating a perfect OCR pass. Deterministic and
+    # dependency-free, same reasoning as the mock pattern caller: this measures
+    # the normalize-node wiring and downstream fusion, not real vision quality.
+    text = image_bytes[len(PNG_MAGIC) :].decode("utf-8")
+    return json.dumps({"extracted_text": text, "entities": {}})
+
+
 def _build_eval_graph(live: bool, mock_error_rate: float) -> Any:
     agents: list[Agent] = [RulesAgent()]
+    config = build_domain_config()
+    vision_caller = None
+
     if live:
         if not os.environ.get("MODEL_API_KEY"):
             raise SystemExit("--live requires MODEL_API_KEY to be set")
         agents.append(PatternAgent())
     else:
         agents.append(PatternAgent(model_caller=_make_mock_pattern_caller(mock_error_rate)))
-    return build_graph(agents, build_domain_config())
+        vision_caller = _mock_vision_caller
+        if config.vision_system_prompt is None:
+            # Force vision "available" for mock evals even without a real
+            # MODEL_API_KEY in this environment -- the mock vision_caller never
+            # actually calls out, so there's nothing to be unavailable.
+            config = dataclasses.replace(config, vision_system_prompt="mock vision prompt -- never sent anywhere")
+
+    return build_graph(agents, config, vision_caller=vision_caller)
 
 
 def _to_jsonable(m: Metrics) -> dict:

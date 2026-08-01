@@ -10,11 +10,14 @@ from pathlib import Path
 from typing import Any
 
 from core.evals.metrics import EvalResult
+from core.vision.extract import PNG_MAGIC
 
 
 def load_golden_cases(path: str | Path) -> list[dict]:
-    """Each line is a JSON object: {id, input, lang, label, category}. label is
-    "scam" or "legit"."""
+    """Each line is a JSON object: {id, input, lang, label, category, kind?}.
+    label is "scam" or "legit". kind defaults to "text" if absent; for
+    "image" cases, `input` holds the text a screenshot would OCR to, not real
+    image bytes -- see run_case()'s encoding convention."""
     cases = []
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -24,11 +27,33 @@ def load_golden_cases(path: str | Path) -> list[dict]:
     return cases
 
 
+def _raw_input_for(case: dict) -> dict:
+    if case.get("kind") == "image":
+        # No real image files exist for the golden set (see evals/run_evals.py's
+        # _mock_vision_caller) -- the case's "input" text is carried through as
+        # PNG_MAGIC + UTF-8 bytes standing in for an image (the prefix is
+        # required: core/vision/extract.py's validate_image() checks real magic
+        # bytes before any caller runs, so bare encoded text would always be
+        # rejected as an unsupported type regardless of what the mock caller
+        # would have returned). The mock vision caller strips the prefix back
+        # off and decodes the rest. Real (non-mock) image bytes would need an
+        # actual asset on disk; --live against these cases isn't meaningful
+        # without one.
+        return {
+            "kind": "image",
+            "text": None,
+            "image_ref": None,
+            "image_bytes": PNG_MAGIC + case["input"].encode("utf-8"),
+            "image_mime_type": "image/png",
+        }
+    return {"kind": "text", "text": case["input"], "image_ref": None}
+
+
 async def run_case(graph: Any, case: dict) -> EvalResult:
     start = time.perf_counter()
     result = await graph.ainvoke(
         {
-            "raw_input": {"kind": "text", "text": case["input"], "image_ref": None},
+            "raw_input": _raw_input_for(case),
             "money_already_lost": False,
         }
     )

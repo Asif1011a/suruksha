@@ -124,3 +124,12 @@
 {"id":"e124","input":"Your refund is confirmed. Enter your UPI PIN below to complete the transaction.","lang":"en","label":"scam","category":"upi_pin"}
 {"id":"e125","input":"Cashback Rs 350 approved. Enter your UPI PIN to proceed.","lang":"en","label":"scam","category":"upi_pin"}
 {"id":"e126","input":"Your credit of Rs 900 is ready. Enter your UPI PIN to proceed.","lang":"en","label":"scam","category":"upi_pin"}
+{"id":"e127","input":"Your UPI cashback of Rs 800 is ready. Enter your PIN on the request to receive it now.","lang":"en","label":"scam","category":"upi_pin","kind":"image"}
+{"id":"e128","input":"SBI Alert: Your KYC has expired. Verify immediately at http://sbi-kycrenew.info to avoid suspension.","lang":"en","label":"scam","category":"kyc_phishing","kind":"image"}
+{"id":"e129","input":"This is Mumbai Police Cyber Cell. Your Aadhaar is linked to a fraud case. Pay Rs 60,000 fine to avoid arrest.","lang":"en","label":"scam","category":"digital_arrest","kind":"image"}
+{"id":"e130","input":"Your lottery prize of Rs 25,000 is confirmed. Enter your UPI PIN to collect the winning amount today.","lang":"en","label":"scam","category":"upi_pin","kind":"image"}
+{"id":"e131","input":"ICICI Bank: Your account access will be suspended. Update KYC now at http://icici-kyc-verify.net within 6 hours.","lang":"en","label":"scam","category":"kyc_phishing","kind":"image"}
+{"id":"e132","input":"Rs.3,500 credited to your account XX7712 via UPI on 18-08. Available balance Rs.28,900.","lang":"en","label":"legit","category":"bank_alert_legit","kind":"image"}
+{"id":"e133","input":"Your Amazon order #55219 has been delivered. Thank you for shopping with us.","lang":"en","label":"legit","category":"delivery_legit","kind":"image"}
+{"id":"e134","input":"Flat 25% off on all footwear at Bata this week. Visit your nearest store or shop online.","lang":"en","label":"legit","category":"marketing_legit","kind":"image"}
+{"id":"e135","input":"Your OTP for UPI transaction is 552013. Valid for 5 minutes. Do not share with anyone.","lang":"en","label":"legit","category":"bank_alert_legit","kind":"image"}
