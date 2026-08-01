@@ -6,9 +6,12 @@
 # merchant-verification signal, so that exclusion is always trivially true and is
 # dropped rather than faked.
 #
-# The first group is \b-anchored: "pin"/"पिन" are 3 characters and would otherwise
-# match as a bare substring inside unrelated words (e.g. "spinning", "pinpoint") --
-# the same class of bug that caused R004's false positives on ordinary SMS.
+# Both groups in R001 are \b-anchored: "pin"/"पिन"/"get" are short enough to
+# otherwise match as a bare substring inside unrelated words (e.g. "spinning",
+# "forget") -- the same class of bug that caused R004's false positives on
+# ordinary SMS. R001 checks both word orders -- "PIN ... receive" and
+# "receive ... PIN" -- since real phrasing goes either way ("enter your PIN to
+# claim the refund" vs. "your refund is ready, enter your PIN").
 
 - id: R001_PIN_TO_RECEIVE
   severity: critical
@@ -16,7 +19,9 @@
   confidence: 1.0
   message_key: rule.pin_to_receive
   when:
-    text_matches: "\\b(pin|पिन)\\b.{0,40}(receive|credit|refund|cashback)"
+    any:
+      - text_matches: "\\b(pin|पिन)\\b.{0,40}\\b(receive|credit|refund|cashback|claim|collect|get)\\b"
+      - text_matches: "\\b(receive|credit|refund|cashback|claim|collect|get)\\b.{0,40}\\b(pin|पिन)\\b"
 
 - id: R002_SCREEN_SHARE
   severity: critical

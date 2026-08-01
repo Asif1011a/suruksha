@@ -118,3 +118,9 @@
 {"id":"e118","input":"Back in stock: the sneakers you wishlisted are available again on Ajio. Limited sizes left.","lang":"en","label":"legit","category":"marketing_legit"}
 {"id":"e119","input":"Your BookMyShow wallet has Rs.75 unused. Use it on your next movie ticket booking.","lang":"en","label":"legit","category":"marketing_legit"}
 {"id":"e120","input":"Season sale at Lifestyle stores: Buy 2 Get 1 Free on all apparel, this weekend only.","lang":"en","label":"legit","category":"marketing_legit"}
+{"id":"e121","input":"Your reward Rs 400 is unlocked. Enter your UPI PIN to claim before it expires.","lang":"en","label":"scam","category":"upi_pin"}
+{"id":"e122","input":"Your Ola cashback of Rs 120 is ready. Accept the UPI request and enter your PIN to collect.","lang":"en","label":"scam","category":"upi_pin"}
+{"id":"e123","input":"Your bonus points value Rs 200 is available. Enter your UPI PIN to get it transferred to your account.","lang":"en","label":"scam","category":"upi_pin"}
+{"id":"e124","input":"Your refund is confirmed. Enter your UPI PIN below to complete the transaction.","lang":"en","label":"scam","category":"upi_pin"}
+{"id":"e125","input":"Cashback Rs 350 approved. Enter your UPI PIN to proceed.","lang":"en","label":"scam","category":"upi_pin"}
+{"id":"e126","input":"Your credit of Rs 900 is ready. Enter your UPI PIN to proceed.","lang":"en","label":"scam","category":"upi_pin"}
