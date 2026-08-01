@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from core.agents import registry
-from core.agents.base import Agent
+from core.agents.base import Agent, Reason
 from core.orchestrator.graph import DomainConfig, build_graph
 from domains.suraksha.agents.pattern_agent import PatternAgent
 from domains.suraksha.agents.reporting_agent import route
@@ -17,12 +17,31 @@ from domains.suraksha.constants import OFFICIAL_CHANNELS, STATIC_FALLBACK_RESPON
 
 logger = logging.getLogger(__name__)
 
+_PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 _I18N_PATH = Path(__file__).resolve().parent / "i18n" / "en.json"
+
+_VISION_UNREADABLE_REASON = Reason(code="V001_IMAGE_UNREADABLE", message_key="vision.image_unreadable")
 
 
 def _load_translations() -> dict:
     with open(_I18N_PATH, encoding="utf-8") as f:
         return json.load(f)
+
+
+def _load_vision_prompt() -> str:
+    return (_PROMPTS_DIR / "vision.md").read_text(encoding="utf-8")
+
+
+def llm_available() -> bool:
+    """Shared availability check for every LLM-backed capability (the pattern
+    agent, the vision extractor) -- same env config, same unavailable-at-startup
+    reasoning: SURAKSHA_OFFLINE=1 is an explicit opt-out and wins even if a key
+    happens to be present; otherwise it comes down to whether MODEL_API_KEY is
+    set at all.
+    """
+    if os.environ.get("SURAKSHA_OFFLINE") == "1":
+        return False
+    return bool(os.environ.get("MODEL_API_KEY"))
 
 
 def build_domain_config() -> DomainConfig:
@@ -31,6 +50,8 @@ def build_domain_config() -> DomainConfig:
         translations=_load_translations(),
         official_channels=OFFICIAL_CHANNELS,
         static_fallback=STATIC_FALLBACK_RESPONSE,
+        vision_system_prompt=_load_vision_prompt() if llm_available() else None,
+        vision_unreadable_reason=_VISION_UNREADABLE_REASON,
     )
 
 
@@ -50,17 +71,16 @@ def select_agents() -> list[Agent]:
       aggregator's fail-safe is correct to react to it.
 
     Logs loudly (WARNING, so it's visible even with no logging config) so a
-    degraded, rules-only startup is never silent.
+    degraded, rules-only startup is never silent. The vision path follows the
+    exact same rule (see build_domain_config's vision_system_prompt) but isn't
+    an "agent" to register -- it's checked directly by api/main.py before
+    accepting an image upload at all.
     """
     agents: list[Agent] = [RulesAgent()]
 
-    offline = os.environ.get("SURAKSHA_OFFLINE") == "1"
-    has_key = bool(os.environ.get("MODEL_API_KEY"))
-
-    if offline:
-        logger.warning("suraksha: SURAKSHA_OFFLINE=1 -- pattern agent (LLM) not registered")
-    elif not has_key:
-        logger.warning("suraksha: MODEL_API_KEY not set -- pattern agent (LLM) not registered")
+    if not llm_available():
+        reason = "SURAKSHA_OFFLINE=1" if os.environ.get("SURAKSHA_OFFLINE") == "1" else "MODEL_API_KEY not set"
+        logger.warning("suraksha: %s -- pattern agent (LLM) and vision extraction not available", reason)
     else:
         agents.append(PatternAgent())
 
@@ -71,6 +91,7 @@ def select_agents() -> list[Agent]:
 class SurakshaGraph(NamedTuple):
     graph: Any
     active_agents: list[str]
+    vision_available: bool
 
 
 def build_suraksha_graph() -> SurakshaGraph:
@@ -79,5 +100,6 @@ def build_suraksha_graph() -> SurakshaGraph:
     for agent in agents:
         registry.register(agent)
 
-    graph = build_graph(agents, build_domain_config())
-    return SurakshaGraph(graph=graph, active_agents=[a.name for a in agents])
+    config = build_domain_config()
+    graph = build_graph(agents, config)
+    return SurakshaGraph(graph=graph, active_agents=[a.name for a in agents], vision_available=llm_available())

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pytest
 
+from core.agents.base import Reason
 from core.evals.harness import load_golden_cases, run_eval
 from core.orchestrator.graph import DomainConfig, build_graph
 from core.orchestrator.state import CaseState
@@ -31,6 +32,8 @@ def _config() -> DomainConfig:
         translations={"en": {}},
         official_channels=OFFICIAL_CHANNELS,
         static_fallback=STATIC_FALLBACK_RESPONSE,
+        vision_system_prompt=None,
+        vision_unreadable_reason=Reason(code="V001_IMAGE_UNREADABLE", message_key="vision.image_unreadable"),
     )
 
 

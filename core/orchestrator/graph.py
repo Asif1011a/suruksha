@@ -21,12 +21,21 @@ from typing import Any
 
 from langgraph.graph import END, START, StateGraph
 
-from core.agents.base import Agent, AgentFinding
+from core.agents.base import Agent, AgentFinding, Reason
 from core.guardrails.output_validator import validate
 from core.orchestrator.aggregator import aggregate
-from core.orchestrator.state import CaseState
+from core.orchestrator.state import CaseState, Entities
+from core.vision.extract import VisionCaller, extract
 
 _AGENT_TIMEOUT_SECONDS = 2.5
+
+_DEFAULT_ENTITIES: Entities = {
+    "urls": [],
+    "upi_vpas": [],
+    "phone_numbers": [],
+    "amounts": [],
+    "claimed_sender": None,
+}
 
 
 @dataclass
@@ -35,6 +44,15 @@ class DomainConfig:
     translations: dict
     official_channels: dict
     static_fallback: dict
+    # None means the vision path is unavailable (no MODEL_API_KEY / offline) --
+    # see domains/suraksha/register.py::select_agents for the same pattern
+    # applied to the pattern agent. api/main.py checks this proactively and
+    # refuses image uploads before they ever reach the graph; reaching
+    # normalize_node with an image and no prompt configured (e.g. a caller that
+    # skipped that check) still degrades gracefully via vision_unreadable_reason
+    # rather than crashing.
+    vision_system_prompt: str | None
+    vision_unreadable_reason: Reason
 
 
 async def ingest_node(state: CaseState) -> dict:
@@ -48,19 +66,73 @@ async def ingest_node(state: CaseState) -> dict:
     }
 
 
-async def normalize_node(state: CaseState) -> dict:
-    raw_input = state.get("raw_input") or {}
-    return {
-        "language": "en",
-        "extracted_text": raw_input.get("text") or "",
-        "entities": {
-            "urls": [],
-            "upi_vpas": [],
-            "phone_numbers": [],
-            "amounts": [],
-            "claimed_sender": None,
-        },
-    }
+def make_normalize_node(
+    config: DomainConfig, vision_caller: VisionCaller | None = None
+) -> Callable[[CaseState], Coroutine[Any, Any, dict]]:
+    async def node(state: CaseState) -> dict:
+        raw_input = state.get("raw_input") or {}
+
+        if raw_input.get("kind") != "image":
+            return {
+                "language": "en",
+                "extracted_text": raw_input.get("text") or "",
+                "entities": dict(_DEFAULT_ENTITIES),
+            }
+
+        image_bytes = raw_input.get("image_bytes")
+        image_mime_type = raw_input.get("image_mime_type")
+        # Clear the image out of raw_input either way -- extraction happens at
+        # most once per request, and per the M1 privacy decision the image
+        # itself is never persisted, only whatever text comes out of this node.
+        cleared_raw_input = {**raw_input, "image_bytes": None, "image_mime_type": None}
+
+        if config.vision_system_prompt is None or image_bytes is None or image_mime_type is None:
+            vision_finding = AgentFinding(
+                agent="vision",
+                signal="unknown",
+                confidence=0.0,
+                reasons=[config.vision_unreadable_reason],
+                evidence=[],
+                latency_ms=0,
+                error="vision unavailable",
+            )
+            return {
+                "raw_input": cleared_raw_input,
+                "language": "en",
+                "extracted_text": "",
+                "entities": dict(_DEFAULT_ENTITIES),
+                "findings": [vision_finding],
+            }
+
+        result = await extract(image_bytes, image_mime_type, config.vision_system_prompt, caller=vision_caller)
+
+        if result.error is not None:
+            vision_finding = AgentFinding(
+                agent="vision",
+                signal="unknown",
+                confidence=0.0,
+                reasons=[config.vision_unreadable_reason],
+                evidence=[],
+                latency_ms=0,
+                error=result.error,
+            )
+            return {
+                "raw_input": cleared_raw_input,
+                "language": "en",
+                "extracted_text": "",
+                "entities": dict(_DEFAULT_ENTITIES),
+                "findings": [vision_finding],
+            }
+
+        entities = {**_DEFAULT_ENTITIES, **{k: v for k, v in result.entities.items() if k in _DEFAULT_ENTITIES}}
+        return {
+            "raw_input": cleared_raw_input,
+            "language": "en",
+            "extracted_text": result.extracted_text,
+            "entities": entities,
+        }
+
+    return node
 
 
 def make_agent_node(agent: Agent) -> Callable[[CaseState], Coroutine[Any, Any, dict]]:
@@ -144,10 +216,10 @@ def make_respond_node(config: DomainConfig) -> Callable[[CaseState], Coroutine[A
     return node
 
 
-def build_graph(agents: list[Agent], config: DomainConfig):
+def build_graph(agents: list[Agent], config: DomainConfig, vision_caller: VisionCaller | None = None):
     g = StateGraph(CaseState)
     g.add_node("ingest", ingest_node)
-    g.add_node("normalize", normalize_node)
+    g.add_node("normalize", make_normalize_node(config, vision_caller))  # type: ignore[arg-type]
 
     for a in agents:
         # LangGraph's add_node overloads resolve against StateGraph's Never-parameterized

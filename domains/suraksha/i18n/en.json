@@ -12,6 +12,8 @@
     "pattern.suspicious_link_or_contact": "This message asks you to click an unfamiliar link or call an unfamiliar number.",
     "pattern.emotional_manipulation": "This message uses fear, guilt, or excitement to pressure a quick response instead of careful judgment.",
 
+    "vision.image_unreadable": "We couldn't read the image you provided. Try a clearer screenshot, or paste the message text directly instead.",
+
     "verdict.scam": "This looks like a scam.",
     "verdict.caution": "Some red flags were found. Proceed with caution.",
     "verdict.safe": "No red flags found in this message. This is not a guarantee that it is safe.",

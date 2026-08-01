@@ -1,14 +1,13 @@
-"""Pydantic request/response models for the API layer (see docs/suraksha-architecture.md §9)."""
+"""Pydantic response models for the API layer (see docs/suraksha-architecture.md §9).
+POST /v1/check is multipart (text + an optional image field), so its request
+"shape" is the individual Form()/File() parameters on the endpoint itself in
+api/main.py, not a request model here -- FastAPI's Pydantic-model-as-Form()
+binding doesn't combine cleanly with a separate File() field (verified by
+hand: mixing them silently fails to parse the body at all).
+"""
 from __future__ import annotations
 
 from pydantic import BaseModel
-
-
-class CheckRequest(BaseModel):
-    text: str
-    client_id: str | None = None
-    store_text: bool = False
-    money_already_lost: bool = False
 
 
 class VerdictOut(BaseModel):

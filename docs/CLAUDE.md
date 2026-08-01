@@ -10,13 +10,15 @@ Full design: `docs/ARCHITECTURE.md`. Read it before any structural change.
 
 ## Current milestone
 
-**M0 — rules engine only. No LLM calls anywhere in the codebase yet.**
-
-Do not add LLM agents, RAG, vision, or the API layer until M0 passes its tests.
-If a task seems to require an LLM at M0, stop and say so instead of adding one.
+**M5 done — rules engine, API+DB, aggregator+router+UI, pattern agent (LLM),
+evals+CI gate, and vision (screenshot input) are all in. M6 (RAG verification
+agent) is next; M7 (multilingual) after that.**
 
 Build order: M0 rules → M1 API+DB → M2 aggregator+router+UI → M3 pattern agent (first LLM)
 → M4 evals+CI → M5 vision → M6 RAG → M7 multilingual.
+
+See [`README.md`](../README.md)'s Status table for the authoritative per-milestone
+list -- update both when a milestone lands.
 
 ---
 

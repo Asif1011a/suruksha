@@ -18,8 +18,8 @@ than a big-bang integration at the end.
 | M1 | FastAPI + async Postgres persistence, still zero LLM | done |
 | M2 | LangGraph orchestrator, aggregator, reporting router, i18n, web UI | done |
 | M3 | Pattern agent — the first LLM, structured JSON output only | done |
-| M4 | Eval harness + CI gate | done (this milestone) |
-| M5 | Vision agent (screenshots) | not started |
+| M4 | Eval harness + CI gate | done |
+| M5 | Vision (screenshot input), size/type validation | done (this milestone) |
 | M6 | RAG verification agent | not started |
 | M7 | Multilingual (Tamil, Hindi, code-mixed) | not started |
 
@@ -43,11 +43,16 @@ Run the web UI (needs the API running on `:8000`):
 cd web && npm install && npm run dev
 ```
 
-By default no `MODEL_API_KEY` is set, so the pattern agent (the LLM) is
-skipped at startup and the system runs rules-only — `GET /healthz` and every
-`/v1/check` response report this honestly via `active_agents`/`checks_run`
-rather than silently degrading. Set `MODEL_API_KEY` (Gemini by default; see
-`domains/suraksha/agents/pattern_agent.py`) to bring the pattern agent online.
+By default no `MODEL_API_KEY` is set, so the pattern agent (the LLM) and the
+vision extractor (screenshot input) are both unavailable at startup and the
+system runs rules-only, text-only — `GET /healthz` reports
+`vision_available`, and every `/v1/check` response carries `checks_run`, so
+neither degradation is silent. Set `MODEL_API_KEY` (Gemini by default; see
+`domains/suraksha/agents/pattern_agent.py`) to bring both online. With it
+set, `POST /v1/check` accepts an optional multipart `image` field (JPEG/PNG/
+WebP, 5MB max) alongside or instead of `text`; the web UI's screenshot
+picker and clipboard-paste (Ctrl+V) only appear once `vision_available` is
+true.
 
 ## Tests
 

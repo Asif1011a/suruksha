@@ -15,7 +15,7 @@ def make_case_state(text: str) -> CaseState:
     return {
         "case_id": "test-case",
         "trace_id": "test-trace",
-        "raw_input": {"kind": "text", "text": text, "image_ref": None},
+        "raw_input": {"kind": "text", "text": text, "image_ref": None, "image_bytes": None, "image_mime_type": None},
         "language": "en",
         "extracted_text": text,
         "entities": {"urls": [], "upi_vpas": [], "phone_numbers": [], "amounts": [], "claimed_sender": None},

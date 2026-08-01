@@ -10,7 +10,7 @@ from typing import ClassVar
 
 import pytest
 
-from core.agents.base import Agent, AgentFinding
+from core.agents.base import Agent, AgentFinding, Reason
 from core.orchestrator import graph as graph_module
 from core.orchestrator.graph import DomainConfig, build_graph
 from core.orchestrator.state import CaseState
@@ -120,6 +120,8 @@ async def test_graph_agent_timeout_yields_unknown_and_caution_floor(monkeypatch)
         translations={"en": {}},
         official_channels={},
         static_fallback={"verdict": {"level": "CAUTION", "score": None}, "reasons": [], "action_plan": {}},
+        vision_system_prompt=None,
+        vision_unreadable_reason=Reason(code="V001_IMAGE_UNREADABLE", message_key="vision.image_unreadable"),
     )
     graph = build_graph([_SlowAgent()], config)
 

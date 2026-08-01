@@ -8,7 +8,17 @@ from typing import Annotated, Literal, TypedDict
 class RawInput(TypedDict):
     kind: Literal["text", "image", "call_description"]
     text: str | None
-    image_ref: str | None
+    image_ref: str | None  # object storage key, never raw bytes in state
+    # Not in §3, and deliberately at odds with the image_ref comment above: M5
+    # has no object storage layer to upload to and reference by key, so the
+    # image is carried through in-memory for the single request's lifetime
+    # instead. core/orchestrator/graph.py's normalize node clears these back to
+    # None immediately after extraction (or failure) -- per the M1 privacy
+    # decision, images are never persisted, only the extracted text is. Once
+    # real object storage exists, this pair goes away and image_ref does its
+    # intended job.
+    image_bytes: bytes | None
+    image_mime_type: str | None
 
 
 class Entities(TypedDict):

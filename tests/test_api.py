@@ -1,5 +1,8 @@
-"""Endpoint round-trip against an in-memory SQLite test DB, and the store_text
-contract: raw text is persisted only when the caller opts in.
+"""Endpoint round-trip against an in-memory SQLite test DB, the store_text
+contract, and image-upload validation (size/type/availability rejection --
+the full mocked-extractor success path is tested at the graph level in
+tests/test_vision_e2e.py, since the API layer builds its graph from the real
+default vision caller with no injection point to mock through TestClient).
 """
 from __future__ import annotations
 
@@ -10,6 +13,8 @@ from fastapi.testclient import TestClient
 
 from api.main import app
 from core.memory.models import Case
+from core.vision import extract as vision_extract
+from core.vision.extract import PNG_MAGIC
 
 
 def _fetch_case(case_id: str) -> Case | None:
@@ -29,7 +34,7 @@ def test_healthz_reports_degraded_without_pattern_agent(monkeypatch) -> None:
     with TestClient(app) as client:
         response = client.get("/healthz")
         assert response.status_code == 200
-        assert response.json() == {"status": "degraded", "active_agents": ["rules"]}
+        assert response.json() == {"status": "degraded", "active_agents": ["rules"], "vision_available": False}
 
 
 def test_healthz_reports_ok_when_pattern_agent_configured(monkeypatch) -> None:
@@ -45,6 +50,7 @@ def test_healthz_reports_ok_when_pattern_agent_configured(monkeypatch) -> None:
         body = response.json()
         assert body["status"] == "ok"
         assert set(body["active_agents"]) == {"rules", "pattern"}
+        assert body["vision_available"] is True
 
 
 def test_check_endpoint_returns_fused_verdict(monkeypatch) -> None:
@@ -54,7 +60,7 @@ def test_check_endpoint_returns_fused_verdict(monkeypatch) -> None:
     with TestClient(app) as client:
         response = client.post(
             "/v1/check",
-            json={"text": "Enter your UPI PIN to receive the refund of Rs 500"},
+            data={"text": "Enter your UPI PIN to receive the refund of Rs 500"},
         )
         assert response.status_code == 200
         body = response.json()
@@ -78,7 +84,7 @@ def test_check_endpoint_money_already_lost(monkeypatch) -> None:
     with TestClient(app) as client:
         response = client.post(
             "/v1/check",
-            json={"text": "irrelevant text", "money_already_lost": True},
+            data={"text": "irrelevant text", "money_already_lost": "true"},
         )
         body = response.json()
         assert body["action_plan"]["primary"]["phone"] == "1930"
@@ -90,7 +96,7 @@ def test_store_text_false_does_not_persist_text(monkeypatch) -> None:
     with TestClient(app) as client:
         response = client.post(
             "/v1/check",
-            json={"text": "some sensitive message", "store_text": False},
+            data={"text": "some sensitive message", "store_text": "false"},
         )
         case = _fetch_case(response.json()["case_id"])
         assert case is not None
@@ -103,8 +109,60 @@ def test_store_text_true_persists_text(monkeypatch) -> None:
     with TestClient(app) as client:
         response = client.post(
             "/v1/check",
-            json={"text": "some sensitive message", "store_text": True},
+            data={"text": "some sensitive message", "store_text": "true"},
         )
         case = _fetch_case(response.json()["case_id"])
         assert case is not None
         assert case.raw_text == "some sensitive message"
+
+
+def test_missing_text_and_image_is_rejected(monkeypatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+    with TestClient(app) as client:
+        response = client.post("/v1/check", data={})
+        assert response.status_code == 400
+
+
+def test_image_upload_rejected_when_vision_unavailable(monkeypatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+    monkeypatch.delenv("MODEL_API_KEY", raising=False)
+    monkeypatch.delenv("SURAKSHA_OFFLINE", raising=False)
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/check",
+            files={"image": ("a.png", PNG_MAGIC + b"0" * 20, "image/png")},
+        )
+        assert response.status_code == 400
+        assert "not available" in response.json()["detail"]
+
+
+def test_oversize_image_rejected(monkeypatch) -> None:
+    # Monkeypatch the limit down rather than uploading a genuinely large (5MB+)
+    # body -- multipart uploads that size are dramatically slower to spool in
+    # this sandbox (real time dominated by blocked I/O, not CPU: confirmed by
+    # hand, a 5MB+1 upload took over a minute wall-clock for ~0.5s of actual
+    # work). A tiny payload against a tiny limit exercises the identical
+    # validate_image() code path.
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+    monkeypatch.setenv("MODEL_API_KEY", "test-key-not-a-real-credential")
+    monkeypatch.setattr(vision_extract, "_MAX_IMAGE_BYTES", 10)
+    with TestClient(app) as client:
+        oversized = PNG_MAGIC + b"0" * 20
+        response = client.post(
+            "/v1/check",
+            files={"image": ("big.png", oversized, "image/png")},
+        )
+        assert response.status_code == 400
+        assert "larger than" in response.json()["detail"]
+
+
+def test_wrong_type_image_rejected(monkeypatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+    monkeypatch.setenv("MODEL_API_KEY", "test-key-not-a-real-credential")
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/check",
+            files={"image": ("a.gif", b"GIF89a" + b"0" * 20, "image/gif")},
+        )
+        assert response.status_code == 400
+        assert "unsupported image type" in response.json()["detail"]

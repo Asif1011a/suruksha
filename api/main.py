@@ -1,10 +1,10 @@
-"""FastAPI app exposing POST /v1/check and GET /healthz. Zero LLM. See
-docs/suraksha-architecture.md §9.
+"""FastAPI app exposing POST /v1/check and GET /healthz. Zero LLM outside the
+configured pattern/vision models. See docs/suraksha-architecture.md §9.
 
-/v1/check now runs the full M2 graph (aggregator + reporting router + i18n +
-output validator) and returns the fused SCAM/CAUTION/SAFE verdict, resolved
-reasons, and an action plan -- the M1 "no cross-agent aggregation until M2"
-caveat is gone.
+/v1/check is multipart: a text field and/or an image field. Running the full
+M2+ graph (aggregator + reporting router + i18n + output validator, plus M5's
+vision extraction when an image is given) returns the fused SCAM/CAUTION/SAFE
+verdict, resolved reasons, an action plan, and which checks actually ran.
 """
 from __future__ import annotations
 
@@ -15,12 +15,14 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Annotated
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.schemas import CheckRequest, CheckResponse
+from api.schemas import CheckResponse
 from core.memory.repo import create_case, init_models, make_engine, make_sessionmaker
+from core.vision.extract import sniff_image_mime_type, validate_image
 from domains.suraksha.register import build_suraksha_graph
 
 # Falls back to a random per-process salt if unset, so user_hash stays stable for
@@ -47,6 +49,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     wiring = build_suraksha_graph()
     app.state.graph = wiring.graph
     app.state.active_agents = wiring.active_agents
+    app.state.vision_available = wiring.vision_available
 
     yield
 
@@ -65,24 +68,62 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
 async def healthz() -> dict:
     active = app.state.active_agents
     degraded = "pattern" not in active
-    return {"status": "degraded" if degraded else "ok", "active_agents": active}
+    return {
+        "status": "degraded" if degraded else "ok",
+        "active_agents": active,
+        "vision_available": app.state.vision_available,
+    }
 
 
 @app.post("/v1/check", response_model=CheckResponse)
 async def check(
-    payload: CheckRequest, session: AsyncSession = Depends(get_session)  # noqa: B008 -- FastAPI DI idiom
+    text: Annotated[str | None, Form()] = None,
+    client_id: Annotated[str | None, Form()] = None,
+    store_text: Annotated[bool, Form()] = False,
+    money_already_lost: Annotated[bool, Form()] = False,
+    image: Annotated[UploadFile | None, File()] = None,
+    session: AsyncSession = Depends(get_session),  # noqa: B008 -- FastAPI DI idiom
 ) -> CheckResponse:
+    if not (text and text.strip()) and image is None:
+        raise HTTPException(status_code=400, detail="Provide text, an image, or both.")
+
+    image_bytes: bytes | None = None
+    image_mime_type: str | None = None
+    if image is not None:
+        # Reject proactively, before this ever reaches the graph -- matching
+        # domains/suraksha/register.py's unavailable-at-startup pattern for the
+        # pattern agent. Accepting the image and letting normalize_node's
+        # vision-unavailable path floor at CAUTION would technically work, but
+        # would silently degrade instead of telling the caller why.
+        if not app.state.vision_available:
+            raise HTTPException(
+                status_code=400,
+                detail="Image checking is not available right now (no model configured). Please paste the message text instead.",
+            )
+        image_bytes = await image.read()
+        validation_error = validate_image(image_bytes)
+        if validation_error is not None:
+            raise HTTPException(status_code=400, detail=validation_error)
+        image_mime_type = sniff_image_mime_type(image_bytes)
+
     start = time.perf_counter()
 
+    kind = "image" if image_bytes is not None else "text"
     result = await app.state.graph.ainvoke(
         {
-            "raw_input": {"kind": "text", "text": payload.text, "image_ref": None},
-            "money_already_lost": payload.money_already_lost,
+            "raw_input": {
+                "kind": kind,
+                "text": text if kind == "text" else None,
+                "image_ref": None,
+                "image_bytes": image_bytes,
+                "image_mime_type": image_mime_type,
+            },
+            "money_already_lost": money_already_lost,
         }
     )
 
-    user_hash = _hash_user(payload.client_id)
-    raw_text = payload.text if payload.store_text else None
+    user_hash = _hash_user(client_id)
+    raw_text = text if (store_text and kind == "text") else None
     latency_ms = int((time.perf_counter() - start) * 1000)
 
     case = await create_case(
@@ -94,6 +135,7 @@ async def check(
         latency_ms=latency_ms,
         findings=result["findings"],
         verdict=result["verdict"],
+        input_kind=kind,
     )
 
     response = result["response"]
