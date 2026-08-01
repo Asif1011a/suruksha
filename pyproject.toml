@@ -16,6 +16,13 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.24", "ruff>=0.6", "mypy>=1.11", "httpx>=0.27", "aiosqlite>=0.20"]
 
+# Without this, `pip install -e .` fails: setuptools' flat-layout auto-discovery
+# expects one top-level package and refuses to guess between core/domains/api/
+# suraksha. web/, evals/, and migrations/ aren't Python packages (no __init__.py)
+# so they're excluded naturally, not by this pattern.
+[tool.setuptools.packages.find]
+include = ["core*", "domains*", "api*", "suraksha*"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 asyncio_mode = "strict"

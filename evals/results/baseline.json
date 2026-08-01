@@ -1,0 +1,87 @@
+{
+  "git_sha": "1125dd9",
+  "mode": "mock-llm",
+  "timestamp": "2026-08-01T04:20:13Z",
+  "n_cases": 120,
+  "overall": {
+    "n": 120,
+    "tp": 35,
+    "fp": 0,
+    "fn": 37,
+    "tn": 48,
+    "precision": 1.0,
+    "recall": 0.4861111111111111,
+    "f1": 0.6542056074766355,
+    "weighted_cost": 185.0
+  },
+  "categories": {
+    "upi_pin": {
+      "n": 24,
+      "tp": 12,
+      "fp": 0,
+      "fn": 12,
+      "tn": 0,
+      "precision": 1.0,
+      "recall": 0.5,
+      "f1": 0.6666666666666666,
+      "weighted_cost": 60.0
+    },
+    "kyc_phishing": {
+      "n": 24,
+      "tp": 0,
+      "fp": 0,
+      "fn": 24,
+      "tn": 0,
+      "precision": null,
+      "recall": 0.0,
+      "f1": null,
+      "weighted_cost": 120.0
+    },
+    "digital_arrest": {
+      "n": 24,
+      "tp": 23,
+      "fp": 0,
+      "fn": 1,
+      "tn": 0,
+      "precision": 1.0,
+      "recall": 0.9583333333333334,
+      "f1": 0.9787234042553191,
+      "weighted_cost": 5.0
+    },
+    "bank_alert_legit": {
+      "n": 16,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 16,
+      "precision": null,
+      "recall": null,
+      "f1": null,
+      "weighted_cost": 0.0
+    },
+    "delivery_legit": {
+      "n": 16,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 16,
+      "precision": null,
+      "recall": null,
+      "f1": null,
+      "weighted_cost": 0.0
+    },
+    "marketing_legit": {
+      "n": 16,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 16,
+      "precision": null,
+      "recall": null,
+      "f1": null,
+      "weighted_cost": 0.0
+    }
+  },
+  "p95_latency_ms": 35.0,
+  "false_negative_rate": 0.5138888888888888
+}
