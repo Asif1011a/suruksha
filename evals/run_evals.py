@@ -3,13 +3,25 @@
 docs/suraksha-architecture.md §10).
 
     python evals/run_evals.py                                    # mock-llm (default)
+    python evals/run_evals.py --mock-error-rate 0.2                # noisier stub
     python evals/run_evals.py --live                              # real pattern agent, needs MODEL_API_KEY
     python evals/run_evals.py --baseline evals/results/baseline.json   # fail if FN rate rose
+
+--mock-llm's pattern-agent stub is signal-aware (keyword markers for phishing/
+urgency/impersonation) but is still a stub, not a model. It measures how the
+rules engine, aggregator, and router behave when paired with an imperfect,
+deterministic second opinion -- not the real pattern agent's judgment or
+actual model quality. --mock-error-rate controls how imperfect: it
+deterministically (hash-of-input, not randomized) flips that fraction of
+cases to the wrong signal, so mocked evals still exercise agent disagreement
+in the aggregator rather than quietly assuming a perfect stand-in. Only
+--live, against the real model, measures real accuracy.
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 import subprocess
@@ -47,11 +59,65 @@ _README_MARKER_START = "<!-- EVAL_TABLE_START -->"
 _README_MARKER_END = "<!-- EVAL_TABLE_END -->"
 
 
-async def _mock_pattern_caller(system_prompt: str, text: str) -> str:
-    # Always benign -- deterministic and dependency-free. --mock-llm evals
-    # therefore measure the rules engine, aggregator, and router; they do NOT
-    # measure the pattern agent's actual judgment. Use --live for that.
-    return json.dumps({"signal": "benign", "confidence": 0.1, "reason_codes": []})
+# A signal-aware stand-in for the real pattern agent: keyword markers grouped by
+# the same phishing/urgency/impersonation themes the real prompt (see
+# domains/suraksha/prompts/pattern.md) asks the model to look for. This is a
+# stub, not a classifier worth trusting -- it exists so --mock-llm evals
+# exercise real agent disagreement in the aggregator instead of simulating a
+# model that is wrong on literally every positive case (which the old
+# always-benign stub did).
+_MOCK_PHISHING_MARKERS = ["http://", "https://", "kyc", "verify", "click here", "suspended", "expired", "reactivate"]
+_MOCK_URGENCY_MARKERS = ["immediately", "urgent", "within 24 hours", "within 1 hour", "within 2 hours", "final notice", "act now"]
+_MOCK_IMPERSONATION_MARKERS = [
+    "police",
+    "cbi",
+    "customs",
+    "court",
+    "enforcement directorate",
+    "income tax department",
+    "cyber cell",
+    "cyber crime",
+    "narcotics",
+]
+
+
+def _stable_unit_fraction(text: str) -> float:
+    """A deterministic pseudo-random value in [0, 1) derived from a stable hash of
+    text. Deliberately NOT Python's builtin hash() -- string hashing is
+    randomized per-process (PYTHONHASHSEED) unless explicitly disabled, which
+    would make the error-rate flip below different on every CI run instead of
+    reproducible.
+    """
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return int(digest[:8], 16) / 0xFFFFFFFF
+
+
+def _mock_classify(text: str) -> tuple[str, list[str]]:
+    lowered = text.lower()
+    codes = []
+    if any(marker in lowered for marker in _MOCK_PHISHING_MARKERS):
+        codes.append("P005_SUSPICIOUS_LINK_OR_CONTACT")
+    if any(marker in lowered for marker in _MOCK_URGENCY_MARKERS):
+        codes.append("P001_URGENCY_PRESSURE")
+    if any(marker in lowered for marker in _MOCK_IMPERSONATION_MARKERS):
+        codes.append("P002_IMPERSONATES_AUTHORITY")
+    signal = "suspicious" if codes else "benign"
+    return signal, codes
+
+
+def _make_mock_pattern_caller(error_rate: float):
+    async def caller(system_prompt: str, text: str) -> str:
+        signal, codes = _mock_classify(text)
+        if _stable_unit_fraction(text) < error_rate:
+            # Simulate the stub being wrong on this fraction of cases --
+            # deterministic per input, not randomized per run. A flipped
+            # answer wouldn't coherently justify itself, so drop the codes too.
+            signal = "benign" if signal == "suspicious" else "suspicious"
+            codes = []
+        confidence = 0.6 if signal == "suspicious" else 0.1
+        return json.dumps({"signal": signal, "confidence": confidence, "reason_codes": codes})
+
+    return caller
 
 
 def _git_sha() -> str:
@@ -63,14 +129,14 @@ def _git_sha() -> str:
         return "unknown"
 
 
-def _build_eval_graph(live: bool) -> Any:
+def _build_eval_graph(live: bool, mock_error_rate: float) -> Any:
     agents: list[Agent] = [RulesAgent()]
     if live:
         if not os.environ.get("MODEL_API_KEY"):
             raise SystemExit("--live requires MODEL_API_KEY to be set")
         agents.append(PatternAgent())
     else:
-        agents.append(PatternAgent(model_caller=_mock_pattern_caller))
+        agents.append(PatternAgent(model_caller=_make_mock_pattern_caller(mock_error_rate)))
     return build_graph(agents, build_domain_config())
 
 
@@ -110,10 +176,17 @@ def _print_table(overall: Metrics, by_category: dict[str, Metrics], p95: float, 
 
 
 def _markdown_table(
-    overall: Metrics, by_category: dict[str, Metrics], p95: float, fn_rate: float | None, mode_label: str, git_sha: str
+    overall: Metrics,
+    by_category: dict[str, Metrics],
+    p95: float,
+    fn_rate: float | None,
+    mode_label: str,
+    git_sha: str,
+    mock_error_rate: float | None,
 ) -> str:
+    rate_note = f" (error rate {mock_error_rate:.2f})" if mock_error_rate is not None else ""
     summary = (
-        f"_Generated by `python evals/run_evals.py --{mode_label}` at commit `{git_sha}`. "
+        f"_Generated by `python evals/run_evals.py --{mode_label}`{rate_note} at commit `{git_sha}`. "
         f"{overall.n} cases, {sum(1 for m in by_category.values())} categories._"
     )
     lines = [
@@ -162,10 +235,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--update-readme", action="store_true", help="rewrite the table between the EVAL_TABLE markers in README.md"
     )
+    parser.add_argument(
+        "--mock-error-rate",
+        type=float,
+        default=0.1,
+        help="fraction of --mock-llm cases the stub deterministically gets wrong, so the eval still "
+        "exercises agent disagreement instead of assuming a perfect stand-in (default 0.1; ignored under --live)",
+    )
     args = parser.parse_args(argv)
+    if not 0.0 <= args.mock_error_rate <= 1.0:
+        raise SystemExit("--mock-error-rate must be between 0.0 and 1.0")
 
     cases = load_golden_cases(args.golden)
-    graph = _build_eval_graph(live=args.live)
+    graph = _build_eval_graph(live=args.live, mock_error_rate=args.mock_error_rate)
     results = asyncio.run(run_eval(graph, cases))
 
     overall = compute_metrics("overall", results)
@@ -179,11 +261,13 @@ def main(argv: list[str] | None = None) -> int:
     git_sha = _git_sha()
 
     if args.update_readme:
-        _update_readme(_markdown_table(overall, by_category, p95, fn_rate, mode_label, git_sha))
+        mock_error_rate = None if args.live else args.mock_error_rate
+        _update_readme(_markdown_table(overall, by_category, p95, fn_rate, mode_label, git_sha, mock_error_rate))
 
     payload = {
         "git_sha": git_sha,
         "mode": mode_label,
+        "mock_error_rate": None if args.live else args.mock_error_rate,
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "n_cases": len(results),
         "overall": _to_jsonable(overall),
