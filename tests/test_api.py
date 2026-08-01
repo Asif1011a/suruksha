@@ -20,12 +20,31 @@ def _fetch_case(case_id: str) -> Case | None:
     return asyncio.run(_get())
 
 
-def test_healthz(monkeypatch) -> None:
+def test_healthz_reports_degraded_without_pattern_agent(monkeypatch) -> None:
+    # No MODEL_API_KEY set in this environment -> register.py skips the pattern
+    # agent, so /healthz should honestly report rules-only, degraded status.
     monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+    monkeypatch.delenv("MODEL_API_KEY", raising=False)
+    monkeypatch.delenv("SURAKSHA_OFFLINE", raising=False)
     with TestClient(app) as client:
         response = client.get("/healthz")
         assert response.status_code == 200
-        assert response.json() == {"status": "ok"}
+        assert response.json() == {"status": "degraded", "active_agents": ["rules"]}
+
+
+def test_healthz_reports_ok_when_pattern_agent_configured(monkeypatch) -> None:
+    # Constructing PatternAgent only reads the prompt file off disk and stores
+    # env-var-driven config for later -- it never calls the model API, so this
+    # is safe to test without hitting a real network endpoint.
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+    monkeypatch.setenv("MODEL_API_KEY", "test-key-not-a-real-credential")
+    monkeypatch.delenv("SURAKSHA_OFFLINE", raising=False)
+    with TestClient(app) as client:
+        response = client.get("/healthz")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "ok"
+        assert set(body["active_agents"]) == {"rules", "pattern"}
 
 
 def test_check_endpoint_returns_fused_verdict(monkeypatch) -> None:

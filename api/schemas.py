@@ -42,3 +42,4 @@ class CheckResponse(BaseModel):
     verdict_message: str
     reasons: list[ReasonOut]
     action_plan: ActionPlanOut
+    checks_run: list[str]

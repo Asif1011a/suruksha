@@ -28,7 +28,7 @@ def _initial_state(text: str, money_already_lost: bool = False) -> dict:
 
 @pytest.mark.asyncio
 async def test_graph_end_to_end_scam() -> None:
-    result = await build_suraksha_graph().ainvoke(
+    result = await build_suraksha_graph().graph.ainvoke(
         _initial_state("Enter your UPI PIN to receive the refund of Rs 500")
     )
     response = result["response"]
@@ -38,19 +38,22 @@ async def test_graph_end_to_end_scam() -> None:
 
 
 @pytest.mark.asyncio
-async def test_graph_end_to_end_without_model_api_key_floors_at_caution() -> None:
-    # This uses the real production wiring (build_suraksha_graph), including the
-    # real PatternAgent with no injected model_caller. No MODEL_API_KEY is set in
-    # this environment, so the pattern agent legitimately returns signal="unknown"
-    # -- and per the aggregator's fail-safe, ANY unknown finding floors the verdict
-    # at CAUTION, even for an otherwise-benign message. That's not a bug: it's the
-    # system correctly refusing to claim SAFE when one of its agents isn't working.
-    result = await build_suraksha_graph().ainvoke(
+async def test_graph_end_to_end_without_model_api_key_stays_safe_rules_only(monkeypatch) -> None:
+    # No MODEL_API_KEY is set in this environment, so register.py's select_agents()
+    # now skips the pattern agent entirely (unavailable at startup) rather than
+    # registering it and letting every call fail into "unknown". That means a
+    # benign message correctly stays SAFE, on a rules-only pipeline -- and
+    # checks_run proves it was rules-only, not a full pipeline that happened to
+    # agree.
+    monkeypatch.delenv("MODEL_API_KEY", raising=False)
+    monkeypatch.delenv("SURAKSHA_OFFLINE", raising=False)
+    result = await build_suraksha_graph().graph.ainvoke(
         _initial_state("Rs.2,000 debited from A/c XX8891 on 12-03. Not you? Call 1800-425-3800.")
     )
     response = result["response"]
-    assert response["verdict"]["level"] == "CAUTION"
-    assert any(f.signal == "unknown" and f.agent == "pattern" for f in result["findings"])
+    assert response["verdict"]["level"] == "SAFE"
+    assert response["checks_run"] == ["rules"]
+    assert all(f.agent != "pattern" for f in result["findings"])
 
 
 def _pattern_caller(signal: str, confidence: float, reason_codes: list[str] | None = None):
@@ -62,10 +65,10 @@ def _pattern_caller(signal: str, confidence: float, reason_codes: list[str] | No
 
 @pytest.mark.asyncio
 async def test_graph_safe_when_both_agents_configured_and_agree() -> None:
-    # With a working (mocked) pattern agent instead of the real one, the SAFE path
-    # this milestone previously tested via build_suraksha_graph() still holds --
-    # the CAUTION floor above is specifically about the *missing API key* in this
-    # environment, not a change in fusion behaviour once both agents are healthy.
+    # With a working (mocked) pattern agent, both agents genuinely participate --
+    # unlike the no-API-key case (rules-only, pattern skipped at startup) or a
+    # runtime failure (pattern registered but returns "unknown"), this is the
+    # full pipeline actually running and agreeing.
     agents = [RulesAgent(), PatternAgent(model_caller=_pattern_caller("benign", 0.1))]
     graph = build_graph(agents, build_domain_config())
 
@@ -76,6 +79,7 @@ async def test_graph_safe_when_both_agents_configured_and_agree() -> None:
     assert response["verdict"]["level"] == "SAFE"
     assert response["reasons"] == []
     assert response["action_plan"]["primary"] is None
+    assert response["checks_run"] == ["pattern", "rules"]
 
 
 @pytest.mark.asyncio
@@ -94,7 +98,7 @@ async def test_graph_pattern_alone_can_drive_caution() -> None:
 
 @pytest.mark.asyncio
 async def test_graph_money_already_lost_routes_to_financial_loss() -> None:
-    result = await build_suraksha_graph().ainvoke(_initial_state("irrelevant text", money_already_lost=True))
+    result = await build_suraksha_graph().graph.ainvoke(_initial_state("irrelevant text", money_already_lost=True))
     assert result["response"]["action_plan"]["primary"]["phone"] == "1930"
 
 

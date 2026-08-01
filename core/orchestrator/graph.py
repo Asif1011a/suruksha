@@ -122,11 +122,18 @@ def make_respond_node(config: DomainConfig) -> Callable[[CaseState], Coroutine[A
             _resolve(item_key, {}, config.translations, language) for item_key in action_plan.get("checklist", [])
         ]
 
+        # Which agents actually participated in this run -- registered-but-skipped
+        # agents (see domains/suraksha/register.py::select_agents) never appear
+        # here, so a rules-only response is never presented as if the full
+        # pipeline ran.
+        checks_run = sorted({finding.agent for finding in state["findings"]})
+
         response = {
             "verdict": {"level": verdict["level"], "score": verdict["score"]},
             "verdict_message": _resolve(f"verdict.{verdict['level'].lower()}", {}, config.translations, language),
             "reasons": reasons,
             "action_plan": {**action_plan, "checklist": resolved_checklist},
+            "checks_run": checks_run,
         }
 
         if not validate(response, allowed_urls, allowed_phones):

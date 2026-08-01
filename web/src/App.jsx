@@ -34,6 +34,19 @@ function ReasonsList({ reasons }) {
   );
 }
 
+const CHECK_LABELS = { rules: "rule-based detection", pattern: "AI pattern analysis" };
+
+function ChecksRunNote({ checksRun }) {
+  const ran = checksRun.map((c) => CHECK_LABELS[c] ?? c);
+  const patternMissing = !checksRun.includes("pattern");
+  return (
+    <p className="checks-run">
+      Checks run: {ran.length ? ran.join(", ") : "none"}
+      {patternMissing && " -- AI pattern analysis was not available for this check, rule-based detection only."}
+    </p>
+  );
+}
+
 function Channel({ channel, heading }) {
   if (!channel) return null;
   return (
@@ -119,6 +132,7 @@ export default function App() {
       {status === "done" && result && (
         <section className="result" aria-live="polite">
           <VerdictCard verdict={result.verdict} message={result.verdict_message} />
+          <ChecksRunNote checksRun={result.checks_run} />
 
           <h2>Why</h2>
           <ReasonsList reasons={result.reasons} />

@@ -139,6 +139,12 @@ button[type="submit"]:disabled {
   color: var(--muted);
 }
 
+.checks-run {
+  font-size: 1rem;
+  color: var(--muted);
+  margin: 0.75rem 0.25rem 0;
+}
+
 .verdict-scam {
   border: 6px solid var(--scam);
 }

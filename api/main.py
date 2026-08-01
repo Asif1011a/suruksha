@@ -43,7 +43,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await init_models(engine)
     app.state.engine = engine
     app.state.sessionmaker = make_sessionmaker(engine)
-    app.state.graph = build_suraksha_graph()
+
+    wiring = build_suraksha_graph()
+    app.state.graph = wiring.graph
+    app.state.active_agents = wiring.active_agents
 
     yield
 
@@ -60,7 +63,9 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
 
 @app.get("/healthz")
 async def healthz() -> dict:
-    return {"status": "ok"}
+    active = app.state.active_agents
+    degraded = "pattern" not in active
+    return {"status": "degraded" if degraded else "ok", "active_agents": active}
 
 
 @app.post("/v1/check", response_model=CheckResponse)
@@ -99,4 +104,5 @@ async def check(
         verdict_message=response["verdict_message"],
         reasons=response["reasons"],
         action_plan=response["action_plan"],
+        checks_run=response["checks_run"],
     )

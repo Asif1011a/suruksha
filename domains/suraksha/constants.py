@@ -46,4 +46,5 @@ STATIC_FALLBACK_RESPONSE = {
         "secondary": None,
         "checklist": [],
     },
+    "checks_run": [],
 }

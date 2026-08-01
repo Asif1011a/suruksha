@@ -20,10 +20,11 @@ def _build_input(message: str, money_already_lost: bool) -> dict:
 
 
 async def _run_check(message: str, money_already_lost: bool) -> int:
-    graph = build_suraksha_graph()
-    result = await graph.ainvoke(_build_input(message, money_already_lost))
+    wiring = build_suraksha_graph()
+    result = await wiring.graph.ainvoke(_build_input(message, money_already_lost))
     response = result["response"]
 
+    print(f"checks run: {', '.join(response['checks_run']) or 'none'}")
     print(f"verdict: {response['verdict']['level']} -- {response['verdict_message']}")
     if not response["reasons"]:
         print("fired rules: none")
