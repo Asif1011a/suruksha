@@ -29,7 +29,14 @@ logger = logging.getLogger(__name__)
 _PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "pattern.md"
 
 _DEFAULT_PROVIDER = "gemini"
-_DEFAULT_MODEL_NAME = "gemini-1.5-flash"
+# A floating alias (Google repoints it to a newer snapshot over time), not a
+# pinned dated model -- see docs/CLAUDE.md's note on this trade-off. Picked
+# after gemini-1.5-flash (the previous pinned default) was retired out from
+# under this API key: every live call silently 404'd into signal="unknown",
+# which floors the verdict at CAUTION instead of ever actually classifying
+# anything. The startup check in core/llm_provider.py now catches that
+# specific failure mode loudly instead of letting it degrade silently again.
+DEFAULT_MODEL_NAME = "gemini-flash-latest"
 _DEFAULT_CACHE_SIZE = 256
 
 # Deliberately shorter than the graph's own 2.5s per-agent asyncio.wait_for
@@ -72,7 +79,7 @@ async def _default_model_caller(system_prompt: str, text: str) -> str:
     if not api_key:
         raise RuntimeError("MODEL_API_KEY is not set")
 
-    model_name = os.environ.get("MODEL_NAME", _DEFAULT_MODEL_NAME)
+    model_name = os.environ.get("MODEL_NAME", DEFAULT_MODEL_NAME)
     return await _call_gemini(model_name, api_key, system_prompt, text)
 
 
@@ -107,7 +114,7 @@ class PatternAgent(Agent):
         self._cache: OrderedDict[str, AgentFinding] = OrderedDict()
         self._evidence_source = (
             f"llm:{os.environ.get('MODEL_PROVIDER', _DEFAULT_PROVIDER)}/"
-            f"{os.environ.get('MODEL_NAME', _DEFAULT_MODEL_NAME)}"
+            f"{os.environ.get('MODEL_NAME', DEFAULT_MODEL_NAME)}"
         )
 
     def _cache_get(self, key: str) -> AgentFinding | None:

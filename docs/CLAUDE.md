@@ -89,6 +89,24 @@ LangSmith. Store `user_hash` (salted) only — never raw phone numbers or contac
   `text_contains_any` keyword collision on ordinary text.
 - Conventional commits (`feat:`, `fix:`, `test:`)
 - Secrets via `.env` only. Never commit keys. Keep `.claudeignore` current.
+- `MODEL_NAME`'s default (`domains/suraksha/agents/pattern_agent.py::DEFAULT_MODEL_NAME`,
+  `core/vision/extract.py::_DEFAULT_MODEL_NAME`) is a **floating alias**
+  (`gemini-flash-latest`), not a pinned dated snapshot (`gemini-2.5-flash`,
+  `gemini-1.5-flash-002`, etc). This is a deliberate trade-off, not an
+  oversight: a pinned model eventually gets retired by the provider and every
+  live call starts 404ing until someone notices and bumps the constant --
+  which is exactly what happened to the previous default
+  (`gemini-1.5-flash`, retired out from under this project with no code
+  change on our end). A floating alias avoids that failure mode, at the cost
+  of the model's actual behaviour being able to change under us with no
+  commit to point to -- eval numbers and prompt tuning both implicitly assume
+  today's alias target. `core/llm_provider.py`'s startup check (see
+  `domains/suraksha/register.py::build_suraksha_graph`) is the mitigation for
+  the pinned-model failure mode either way: a misconfigured or retired
+  `MODEL_NAME` degrades loudly, once, at startup, instead of silently
+  404ing into `signal="unknown"` (CAUTION floor) on every request forever.
+  If eval reproducibility ever matters more than staying current, switch to a
+  pinned snapshot and accept owning the periodic bump.
 
 ---
 

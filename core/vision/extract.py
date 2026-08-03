@@ -21,7 +21,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 _DEFAULT_PROVIDER = "gemini"
-_DEFAULT_MODEL_NAME = "gemini-1.5-flash"
+# See domains/suraksha/agents/pattern_agent.py::DEFAULT_MODEL_NAME for why this
+# is a floating alias rather than a pinned dated model, and docs/CLAUDE.md for
+# the trade-off. Duplicated rather than imported (core/ must never import from
+# domains/) -- keep both in sync by hand if this changes.
+_DEFAULT_MODEL_NAME = "gemini-flash-latest"
 
 # Deliberately shorter than the graph's 2.5s per-agent asyncio.wait_for (this
 # call happens in the normalize node, before any agent even runs, and vision
