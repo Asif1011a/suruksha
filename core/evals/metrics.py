@@ -6,6 +6,18 @@ A case is scored positive ("scam") if the fused verdict level is SCAM or
 CAUTION -- both represent "this got flagged," which for a scam case is a hit
 and for a legit case is a false alarm. Only SAFE counts as a negative
 prediction.
+
+A case is *abstained*, not scored at all, if any agent finding for it was
+signal="unknown" -- the system didn't actually check it (agent unavailable,
+timed out, rate-limited, malformed response), it just floored to CAUTION per
+the "failure biases toward caution" safety property. Scoring an abstention as
+a positive prediction is exactly what made a fully rate-limited pattern agent
+look like a perfect classifier during a live eval: every case floored to
+CAUTION, which happened to match "scam" ground truth by coincidence and
+happened to be wrong for every "legit" case. Abstained cases are excluded
+from precision/recall/f1/cost and reported separately instead, so a run where
+the model couldn't be reached is visibly distinguishable from a run where it
+actually classified.
 """
 from __future__ import annotations
 
@@ -29,6 +41,7 @@ class EvalResult:
     true_label: str  # "scam" | "legit"
     verdict_level: str  # "SCAM" | "CAUTION" | "SAFE"
     latency_ms: int
+    abstained: bool = False  # True iff any agent finding for this case was signal="unknown"
 
     @property
     def predicted(self) -> str:
@@ -43,6 +56,8 @@ class Metrics:
     fp: int
     fn: int
     tn: int
+    abstained: int
+    abstain_rate: float | None
     precision: float | None
     recall: float | None
     f1: float | None
@@ -65,8 +80,16 @@ def compute_metrics(label: str, results: list[EvalResult]) -> Metrics:
     """Precision/recall are None (not 0.0) when their denominator is zero -- e.g.
     precision is undefined for an all-scam category with zero predicted positives.
     Rendering that as "n/a" beats silently reporting a misleading 0.0 or 1.0.
+
+    Abstained results are excluded from the confusion matrix (and therefore
+    from precision/recall/f1/weighted_cost) entirely -- they're neither a hit
+    nor a miss, they're "didn't check." `n` still counts every result,
+    abstained or not, so the denominator behind `abstain_rate` is the full
+    category size.
     """
-    tp, fp, fn, tn = _confusion(results)
+    scored = [r for r in results if not r.abstained]
+    abstained_count = len(results) - len(scored)
+    tp, fp, fn, tn = _confusion(scored)
     precision = _safe_div(tp, tp + fp)
     recall = _safe_div(tp, tp + fn)
     f1 = None
@@ -79,6 +102,8 @@ def compute_metrics(label: str, results: list[EvalResult]) -> Metrics:
         fp=fp,
         fn=fn,
         tn=tn,
+        abstained=abstained_count,
+        abstain_rate=_safe_div(abstained_count, len(results)),
         precision=precision,
         recall=recall,
         f1=f1,
@@ -94,7 +119,8 @@ def compute_category_metrics(results: list[EvalResult]) -> dict[str, Metrics]:
 
 
 def false_negative_rate(results: list[EvalResult]) -> float | None:
-    tp, _fp, fn, _tn = _confusion(results)
+    scored = [r for r in results if not r.abstained]
+    tp, _fp, fn, _tn = _confusion(scored)
     return _safe_div(fn, tp + fn)
 
 

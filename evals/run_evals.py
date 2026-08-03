@@ -5,6 +5,8 @@ docs/suraksha-architecture.md §10).
     python evals/run_evals.py                                    # mock-llm (default)
     python evals/run_evals.py --mock-error-rate 0.2                # noisier stub
     python evals/run_evals.py --live                              # real pattern agent, needs MODEL_API_KEY
+    python evals/run_evals.py --live --delay 3.0                   # throttled, for tight quotas
+    python evals/run_evals.py --live --no-cache                    # force a fresh call for every case
     python evals/run_evals.py --baseline evals/results/baseline.json   # fail if FN rate rose
 
 --mock-llm's pattern-agent stub is signal-aware (keyword markers for phishing/
@@ -16,6 +18,19 @@ deterministically (hash-of-input, not randomized) flips that fraction of
 cases to the wrong signal, so mocked evals still exercise agent disagreement
 in the aggregator rather than quietly assuming a perfect stand-in. Only
 --live, against the real model, measures real accuracy.
+
+--live is expensive against free-tier quotas (as low as 20 requests/day for
+some models) -- two things exist specifically to protect that budget:
+  - A persistent on-disk cache (evals/results/.live_cache.json), keyed on a
+    hash of each case's input + the active MODEL_NAME, so re-running --live
+    after a code change doesn't re-spend quota on cases it already has an
+    answer for. On by default; --no-cache forces every case fresh.
+  - --delay adds a fixed pause between live calls (opt-in, default 0). A
+    reactive exponential backoff on rate-limit errors (429/RESOURCE_EXHAUSTED)
+    is always on for --live regardless of --delay -- it only ever fires when
+    a call is actually rate-limited, so there's no cost to leaving it on. It
+    cannot help a genuinely exhausted *daily* quota (that needs a day, not a
+    few seconds of backoff); it exists for transient/per-minute limits.
 """
 from __future__ import annotations
 
@@ -38,9 +53,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from core.agents.base import Agent
 from core.evals.harness import (
     load_golden_cases,
+    raw_input_for,
     run_eval,
 )
 from core.evals.metrics import (
+    EvalResult,
     Metrics,
     compute_category_metrics,
     compute_metrics,
@@ -49,7 +66,7 @@ from core.evals.metrics import (
 )
 from core.orchestrator.graph import build_graph
 from core.vision.extract import PNG_MAGIC
-from domains.suraksha.agents.pattern_agent import PatternAgent
+from domains.suraksha.agents.pattern_agent import DEFAULT_MODEL_NAME, PatternAgent
 from domains.suraksha.agents.rules_agent import RulesAgent
 from domains.suraksha.register import build_domain_config
 
@@ -59,6 +76,21 @@ _RESULTS_DIR = _ROOT / "results"
 _README_PATH = _ROOT.parent / "README.md"
 _README_MARKER_START = "<!-- EVAL_TABLE_START -->"
 _README_MARKER_END = "<!-- EVAL_TABLE_END -->"
+
+# Persistent --live results cache -- not committed (see .gitignore), purely a
+# local quota-saving device. Not the same thing as PatternAgent's in-process
+# LRU cache (domains/suraksha/agents/pattern_agent.py): that one only survives
+# a single process; this one survives across separate `python
+# evals/run_evals.py --live` invocations.
+_LIVE_CACHE_PATH = _RESULTS_DIR / ".live_cache.json"
+
+# Substrings looked for in an agent's AgentFinding.error to decide whether an
+# abstention is worth retrying with backoff, rather than accepted as a
+# genuine parse/timeout failure. Deliberately loose (substring match, not a
+# parsed status code) -- google-genai's ClientError message text is the only
+# thing available here, and matching too narrowly risks silently not
+# retrying a rate limit phrased slightly differently by a future SDK version.
+_RATE_LIMIT_MARKERS = ("429", "RESOURCE_EXHAUSTED", "rate limit", "quota")
 
 
 # A signal-aware stand-in for the real pattern agent: keyword markers grouped by
@@ -133,7 +165,7 @@ def _git_sha() -> str:
 
 async def _mock_vision_caller(system_prompt: str, image_bytes: bytes, mime_type: str) -> str:
     # Golden image cases carry their stand-in "extracted text" as PNG_MAGIC +
-    # UTF-8-encoded fake image bytes (see core/evals/harness.py::_raw_input_for
+    # UTF-8-encoded fake image bytes (see core/evals/harness.py::raw_input_for
     # for why the real magic-byte prefix is required) -- strip the prefix and
     # decode the rest, simulating a perfect OCR pass. Deterministic and
     # dependency-free, same reasoning as the mock pattern caller: this measures
@@ -163,6 +195,123 @@ def _build_eval_graph(live: bool, mock_error_rate: float) -> Any:
     return build_graph(agents, config, vision_caller=vision_caller)
 
 
+def _case_cache_key(case: dict, model_name: str) -> str:
+    # model_name is part of the key so switching MODEL_NAME naturally
+    # invalidates -- a cache hit from a different model would be a silent,
+    # misleading mix of two models' answers in one table.
+    basis = json.dumps(
+        {"input": case.get("input"), "kind": case.get("kind", "text"), "model_name": model_name},
+        sort_keys=True,
+    )
+    return hashlib.sha256(basis.encode("utf-8")).hexdigest()
+
+
+def _load_live_cache(path: Path) -> dict[str, dict]:
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {}
+
+
+def _save_live_cache(path: Path, cache: dict[str, dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(cache, indent=2, sort_keys=True), encoding="utf-8")
+
+
+def _looks_like_rate_limit(findings: list) -> bool:
+    return any(
+        f.signal == "unknown" and f.error and any(marker in f.error for marker in _RATE_LIMIT_MARKERS)
+        for f in findings
+    )
+
+
+async def _run_case_live(graph: Any, case: dict, *, max_retries: int, base_backoff: float) -> EvalResult:
+    """Like core/evals/harness.py::run_case, but retries with exponential
+    backoff when a finding's error looks like a rate limit. harness.run_case
+    only returns the final EvalResult, not the raw findings a retry decision
+    needs, so this reimplements its small amount of graph-invocation glue
+    rather than threading a retry policy through the domain-agnostic harness
+    for one caller's use.
+    """
+    attempt = 0
+    while True:
+        start = time.perf_counter()
+        result = await graph.ainvoke({"raw_input": raw_input_for(case), "money_already_lost": False})
+        latency_ms = int((time.perf_counter() - start) * 1000)
+        findings = result["findings"]
+        if attempt < max_retries and _looks_like_rate_limit(findings):
+            backoff = base_backoff * (2**attempt)
+            print(
+                f"  rate-limited on case {case['id']!r}, retrying in {backoff:.0f}s "
+                f"(attempt {attempt + 1}/{max_retries})",
+                file=sys.stderr,
+            )
+            await asyncio.sleep(backoff)
+            attempt += 1
+            continue
+        abstained = any(f.signal == "unknown" for f in findings)
+        return EvalResult(
+            case_id=case["id"],
+            category=case["category"],
+            true_label=case["label"],
+            verdict_level=result["response"]["verdict"]["level"],
+            latency_ms=latency_ms,
+            abstained=abstained,
+        )
+
+
+async def _run_live_eval(
+    graph: Any,
+    cases: list[dict],
+    *,
+    model_name: str,
+    use_cache: bool,
+    cache_path: Path,
+    delay: float,
+    max_retries: int = 3,
+    base_backoff: float = 5.0,
+) -> list[EvalResult]:
+    cache = _load_live_cache(cache_path) if use_cache else {}
+    results: list[EvalResult] = []
+    cache_hits = 0
+    for case in cases:
+        key = _case_cache_key(case, model_name)
+        if use_cache and key in cache:
+            cached = cache[key]
+            results.append(
+                EvalResult(
+                    case_id=case["id"],
+                    category=case["category"],
+                    true_label=case["label"],
+                    verdict_level=cached["verdict_level"],
+                    latency_ms=cached["latency_ms"],
+                    abstained=cached["abstained"],
+                )
+            )
+            cache_hits += 1
+            continue
+
+        result = await _run_case_live(graph, case, max_retries=max_retries, base_backoff=base_backoff)
+        results.append(result)
+        if use_cache:
+            cache[key] = {
+                "verdict_level": result.verdict_level,
+                "latency_ms": result.latency_ms,
+                "abstained": result.abstained,
+            }
+            # Saved after every case, not just at the end -- quota already
+            # spent on a case survives a crash or Ctrl-C partway through.
+            _save_live_cache(cache_path, cache)
+        if delay > 0:
+            await asyncio.sleep(delay)
+
+    if use_cache and cache_hits:
+        print(f"live cache: {cache_hits}/{len(cases)} case(s) served from {cache_path}, not re-called")
+    return results
+
+
 def _to_jsonable(m: Metrics) -> dict:
     return {
         "n": m.n,
@@ -170,6 +319,8 @@ def _to_jsonable(m: Metrics) -> dict:
         "fp": m.fp,
         "fn": m.fn,
         "tn": m.tn,
+        "abstained": m.abstained,
+        "abstain_rate": m.abstain_rate,
         "precision": m.precision,
         "recall": m.recall,
         "f1": m.f1,
@@ -182,20 +333,45 @@ def _fmt(v: float | None) -> str:
 
 
 def _print_table(overall: Metrics, by_category: dict[str, Metrics], p95: float, fn_rate: float | None) -> None:
-    widths = [22, 5, 10, 8, 6, 7]
-    header = "".join(c.ljust(w) for c, w in zip(["category", "n", "precision", "recall", "f1", "cost"], widths))
+    widths = [22, 5, 6, 8, 10, 8, 6, 7]
+    columns = ["category", "n", "abst", "abst%", "precision", "recall", "f1", "cost"]
+    header = "".join(c.ljust(w) for c, w in zip(columns, widths))
     print(header)
     print("-" * len(header))
     for name in sorted(by_category):
         m = by_category[name]
-        row = [name, str(m.n), _fmt(m.precision), _fmt(m.recall), _fmt(m.f1), f"{m.weighted_cost:.1f}"]
+        row = [
+            name,
+            str(m.n),
+            str(m.abstained),
+            _fmt(m.abstain_rate),
+            _fmt(m.precision),
+            _fmt(m.recall),
+            _fmt(m.f1),
+            f"{m.weighted_cost:.1f}",
+        ]
         print("".join(str(v).ljust(w) for v, w in zip(row, widths)))
     print("-" * len(header))
-    row = ["overall", str(overall.n), _fmt(overall.precision), _fmt(overall.recall), _fmt(overall.f1), f"{overall.weighted_cost:.1f}"]
+    row = [
+        "overall",
+        str(overall.n),
+        str(overall.abstained),
+        _fmt(overall.abstain_rate),
+        _fmt(overall.precision),
+        _fmt(overall.recall),
+        _fmt(overall.f1),
+        f"{overall.weighted_cost:.1f}",
+    ]
     print("".join(str(v).ljust(w) for v, w in zip(row, widths)))
     print()
-    print(f"false-negative rate: {_fmt(fn_rate)}")
+    print(f"false-negative rate: {_fmt(fn_rate)}  (excludes abstained cases)")
     print(f"p95 latency: {p95:.0f}ms")
+    if overall.abstained:
+        print(
+            f"\n{overall.abstained}/{overall.n} case(s) abstained (an agent returned signal=\"unknown\") -- "
+            "excluded from precision/recall/cost above. A high abstain rate means this run mostly measures "
+            "availability, not accuracy -- see column 'abst%' per category before trusting the numbers."
+        )
 
 
 def _markdown_table(
@@ -215,18 +391,29 @@ def _markdown_table(
     lines = [
         summary,
         "",
-        "| category | n | precision | recall | f1 | cost |",
-        "|---|---|---|---|---|---|",
+        "| category | n | abstained | precision | recall | f1 | cost |",
+        "|---|---|---|---|---|---|---|",
     ]
     for name in sorted(by_category):
         m = by_category[name]
-        lines.append(f"| {name} | {m.n} | {_fmt(m.precision)} | {_fmt(m.recall)} | {_fmt(m.f1)} | {m.weighted_cost:.1f} |")
+        lines.append(
+            f"| {name} | {m.n} | {m.abstained} ({_fmt(m.abstain_rate)}) | {_fmt(m.precision)} | "
+            f"{_fmt(m.recall)} | {_fmt(m.f1)} | {m.weighted_cost:.1f} |"
+        )
     lines.append(
-        f"| **overall** | {overall.n} | {_fmt(overall.precision)} | {_fmt(overall.recall)} | "
-        f"{_fmt(overall.f1)} | {overall.weighted_cost:.1f} |"
+        f"| **overall** | {overall.n} | {overall.abstained} ({_fmt(overall.abstain_rate)}) | "
+        f"{_fmt(overall.precision)} | {_fmt(overall.recall)} | {_fmt(overall.f1)} | {overall.weighted_cost:.1f} |"
     )
     lines.append("")
-    lines.append(f"False-negative rate: **{_fmt(fn_rate)}**. p95 latency: **{p95:.0f}ms**.")
+    lines.append(
+        f"False-negative rate: **{_fmt(fn_rate)}** (excludes abstained cases). p95 latency: **{p95:.0f}ms**."
+    )
+    if overall.abstained:
+        lines.append(
+            f"\n**{overall.abstained}/{overall.n} case(s) abstained** (an agent returned `signal=\"unknown\"` -- "
+            "unavailable, timed out, or rate-limited) and are excluded from precision/recall/cost above, not "
+            "scored as either a hit or a miss."
+        )
     return "\n".join(lines)
 
 
@@ -265,13 +452,41 @@ def main(argv: list[str] | None = None) -> int:
         help="fraction of --mock-llm cases the stub deterministically gets wrong, so the eval still "
         "exercises agent disagreement instead of assuming a perfect stand-in (default 0.1; ignored under --live)",
     )
+    parser.add_argument(
+        "--delay",
+        type=float,
+        default=0.0,
+        help="opt-in pause in seconds between --live calls, e.g. to spread a run under a tight rate limit "
+        "(default 0, ignored under --mock-llm). Independent of the always-on backoff-on-429 retry.",
+    )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="force a fresh --live call for every case instead of reusing evals/results/.live_cache.json "
+        "(ignored under --mock-llm)",
+    )
     args = parser.parse_args(argv)
     if not 0.0 <= args.mock_error_rate <= 1.0:
         raise SystemExit("--mock-error-rate must be between 0.0 and 1.0")
+    if args.delay < 0.0:
+        raise SystemExit("--delay must be >= 0.0")
 
     cases = load_golden_cases(args.golden)
     graph = _build_eval_graph(live=args.live, mock_error_rate=args.mock_error_rate)
-    results = asyncio.run(run_eval(graph, cases))
+    if args.live:
+        model_name = os.environ.get("MODEL_NAME", DEFAULT_MODEL_NAME)
+        results = asyncio.run(
+            _run_live_eval(
+                graph,
+                cases,
+                model_name=model_name,
+                use_cache=not args.no_cache,
+                cache_path=_LIVE_CACHE_PATH,
+                delay=args.delay,
+            )
+        )
+    else:
+        results = asyncio.run(run_eval(graph, cases))
 
     overall = compute_metrics("overall", results)
     by_category = compute_category_metrics(results)

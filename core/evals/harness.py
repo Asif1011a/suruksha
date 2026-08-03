@@ -27,7 +27,7 @@ def load_golden_cases(path: str | Path) -> list[dict]:
     return cases
 
 
-def _raw_input_for(case: dict) -> dict:
+def raw_input_for(case: dict) -> dict:
     if case.get("kind") == "image":
         # No real image files exist for the golden set (see evals/run_evals.py's
         # _mock_vision_caller) -- the case's "input" text is carried through as
@@ -53,17 +53,24 @@ async def run_case(graph: Any, case: dict) -> EvalResult:
     start = time.perf_counter()
     result = await graph.ainvoke(
         {
-            "raw_input": _raw_input_for(case),
+            "raw_input": raw_input_for(case),
             "money_already_lost": False,
         }
     )
     latency_ms = int((time.perf_counter() - start) * 1000)
+    # A finding of signal="unknown" means an agent didn't actually check this
+    # case (unavailable, timed out, rate-limited, malformed response) -- the
+    # verdict still floors to CAUTION per the aggregator's fail-safe, but that
+    # floor must not be scored as a real classification. See
+    # core/evals/metrics.py's module docstring for why this matters.
+    abstained = any(f.signal == "unknown" for f in result["findings"])
     return EvalResult(
         case_id=case["id"],
         category=case["category"],
         true_label=case["label"],
         verdict_level=result["response"]["verdict"]["level"],
         latency_ms=latency_ms,
+        abstained=abstained,
     )
 
 

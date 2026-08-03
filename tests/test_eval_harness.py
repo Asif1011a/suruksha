@@ -4,9 +4,11 @@ evals/run_evals.py exercises directly.
 """
 from __future__ import annotations
 
+from typing import ClassVar
+
 import pytest
 
-from core.agents.base import Reason
+from core.agents.base import Agent, AgentFinding, Reason
 from core.evals.harness import load_golden_cases, run_eval
 from core.orchestrator.graph import DomainConfig, build_graph
 from core.orchestrator.state import CaseState
@@ -54,3 +56,24 @@ async def test_run_eval_produces_one_result_per_case() -> None:
     assert results[0].verdict_level == "SCAM"
     assert results[0].predicted == "scam"
     assert results[1].predicted == "legit"
+    assert results[0].abstained is False
+    assert results[1].abstained is False
+
+
+class _UnknownAgent(Agent):
+    name = "pattern"
+    handles: ClassVar[set[str]] = {"text"}
+
+    async def run(self, state: CaseState) -> AgentFinding:
+        return AgentFinding(agent=self.name, signal="unknown", confidence=0.0, reasons=[], evidence=[], latency_ms=5, error="boom")
+
+
+@pytest.mark.asyncio
+async def test_run_eval_marks_abstained_when_a_finding_is_unknown() -> None:
+    graph = build_graph([RulesAgent(), _UnknownAgent()], _config())
+    results = await run_eval(graph, [_CASES[1]])  # legit case, no rule fires
+
+    assert results[0].abstained is True
+    # Still floors to CAUTION per the aggregator's fail-safe -- abstained is
+    # about scoring, not about the verdict itself.
+    assert results[0].verdict_level == "CAUTION"

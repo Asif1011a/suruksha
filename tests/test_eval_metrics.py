@@ -11,8 +11,17 @@ from core.evals.metrics import (
 )
 
 
-def _r(case_id: str, category: str, true_label: str, verdict_level: str, latency_ms: int = 10) -> EvalResult:
-    return EvalResult(case_id=case_id, category=category, true_label=true_label, verdict_level=verdict_level, latency_ms=latency_ms)
+def _r(
+    case_id: str, category: str, true_label: str, verdict_level: str, latency_ms: int = 10, abstained: bool = False
+) -> EvalResult:
+    return EvalResult(
+        case_id=case_id,
+        category=category,
+        true_label=true_label,
+        verdict_level=verdict_level,
+        latency_ms=latency_ms,
+        abstained=abstained,
+    )
 
 
 def test_predicted_label_treats_scam_and_caution_as_positive() -> None:
@@ -85,3 +94,52 @@ def test_p95_latency_uses_nearest_rank() -> None:
 
 def test_p95_latency_empty_is_zero() -> None:
     assert p95_latency_ms([]) == 0.0
+
+
+def test_abstained_cases_excluded_from_confusion_matrix() -> None:
+    # A rate-limited/unavailable pattern agent floors every case to CAUTION,
+    # which would otherwise look like a perfect classifier on scam cases and
+    # a 100%-false-positive one on legit cases -- neither reading is real.
+    results = [
+        _r("e1", "upi_pin", "scam", "CAUTION", abstained=True),
+        _r("e2", "bank_alert_legit", "legit", "CAUTION", abstained=True),
+        _r("e3", "upi_pin", "scam", "SCAM"),
+        _r("e4", "bank_alert_legit", "legit", "SAFE"),
+    ]
+    m = compute_metrics("overall", results)
+    assert m.n == 4
+    assert m.abstained == 2
+    assert m.abstain_rate == 0.5
+    # Only the two non-abstained results feed the confusion matrix.
+    assert (m.tp, m.fp, m.fn, m.tn) == (1, 0, 0, 1)
+    assert m.precision == 1.0
+    assert m.recall == 1.0
+    assert m.weighted_cost == 0.0
+
+
+def test_abstain_rate_none_when_no_results() -> None:
+    m = compute_metrics("empty", [])
+    assert m.abstained == 0
+    assert m.abstain_rate is None
+
+
+def test_all_abstained_category_has_no_scored_metrics() -> None:
+    results = [_r("e1", "upi_pin", "scam", "CAUTION", abstained=True), _r("e2", "upi_pin", "scam", "CAUTION", abstained=True)]
+    m = compute_metrics("upi_pin", results)
+    assert m.abstained == 2
+    assert m.abstain_rate == 1.0
+    assert m.precision is None
+    assert m.recall is None
+    assert m.weighted_cost == 0.0
+
+
+def test_false_negative_rate_excludes_abstained_cases() -> None:
+    results = [
+        _r("e1", "upi_pin", "scam", "SAFE"),  # genuine false negative
+        _r("e2", "upi_pin", "scam", "CAUTION", abstained=True),  # abstained -- must not count as anything
+    ]
+    # Without the abstained case, this would be counted as tp=0,fn=1 -> rate 1.0 either way here,
+    # so use a mix where the abstained case would otherwise inflate the denominator.
+    assert false_negative_rate(results) == 1.0
+    only_real = [r for r in results if not r.abstained]
+    assert false_negative_rate(results) == false_negative_rate(only_real)

@@ -1,0 +1,180 @@
+"""Unit tests for evals/run_evals.py's --live quota-protection additions:
+the on-disk cache, the rate-limit sniffing, and the retry/backoff wrapper.
+No real graph, no network -- a fake graph object stands in. Backoff/delay
+values are kept tiny (real, not mocked) rather than monkeypatching
+asyncio.sleep, which would patch the actual shared asyncio module for the
+whole process, not just this file.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from core.agents.base import AgentFinding
+from evals import run_evals
+
+_TINY_BACKOFF = 0.01
+
+CASE = {"id": "c1", "input": "hello", "kind": "text", "label": "legit", "category": "bank_alert_legit"}
+
+
+def _finding(agent: str, signal: str, error: str | None = None) -> AgentFinding:
+    return AgentFinding(agent=agent, signal=signal, confidence=0.0, reasons=[], evidence=[], latency_ms=5, error=error)
+
+
+def _response(verdict_level: str, findings: list[AgentFinding]) -> dict:
+    return {"response": {"verdict": {"level": verdict_level}}, "findings": findings}
+
+
+def test_case_cache_key_is_deterministic() -> None:
+    a = run_evals._case_cache_key(CASE, "gemini-flash-latest")
+    b = run_evals._case_cache_key(CASE, "gemini-flash-latest")
+    assert a == b
+
+
+def test_case_cache_key_differs_by_model_name() -> None:
+    a = run_evals._case_cache_key(CASE, "gemini-flash-latest")
+    b = run_evals._case_cache_key(CASE, "gemini-1.5-flash")
+    assert a != b
+
+
+def test_case_cache_key_differs_by_input() -> None:
+    other = {**CASE, "input": "goodbye"}
+    assert run_evals._case_cache_key(CASE, "m") != run_evals._case_cache_key(other, "m")
+
+
+def test_live_cache_round_trips(tmp_path) -> None:
+    path = tmp_path / ".live_cache.json"
+    assert run_evals._load_live_cache(path) == {}
+    run_evals._save_live_cache(path, {"k": {"verdict_level": "SAFE", "latency_ms": 10, "abstained": False}})
+    assert run_evals._load_live_cache(path) == {"k": {"verdict_level": "SAFE", "latency_ms": 10, "abstained": False}}
+
+
+def test_live_cache_load_survives_corrupt_file(tmp_path) -> None:
+    path = tmp_path / ".live_cache.json"
+    path.write_text("not json", encoding="utf-8")
+    assert run_evals._load_live_cache(path) == {}
+
+
+def test_looks_like_rate_limit_true_on_429_marker() -> None:
+    findings = [_finding("pattern", "unknown", error="ClientError: 429 RESOURCE_EXHAUSTED. Quota exceeded")]
+    assert run_evals._looks_like_rate_limit(findings) is True
+
+
+def test_looks_like_rate_limit_false_on_other_error() -> None:
+    findings = [_finding("pattern", "unknown", error="TimeoutError: ")]
+    assert run_evals._looks_like_rate_limit(findings) is False
+
+
+def test_looks_like_rate_limit_false_when_nothing_unknown() -> None:
+    findings = [_finding("pattern", "benign")]
+    assert run_evals._looks_like_rate_limit(findings) is False
+
+
+class _FakeGraph:
+    """Returns each element of `responses` in turn from ainvoke(), regardless
+    of input -- enough to drive _run_case_live's retry loop deterministically.
+    """
+
+    def __init__(self, responses: list[dict]) -> None:
+        self._responses = list(responses)
+        self.call_count = 0
+
+    async def ainvoke(self, state: dict) -> dict:
+        self.call_count += 1
+        return self._responses.pop(0)
+
+
+@pytest.mark.asyncio
+async def test_run_case_live_retries_on_rate_limit_then_succeeds() -> None:
+    rate_limited = _response("CAUTION", [_finding("pattern", "unknown", error="429 RESOURCE_EXHAUSTED")])
+    success = _response("SAFE", [_finding("pattern", "benign")])
+    graph = _FakeGraph([rate_limited, success])
+
+    result = await run_evals._run_case_live(graph, CASE, max_retries=3, base_backoff=_TINY_BACKOFF)
+
+    assert graph.call_count == 2
+    assert result.verdict_level == "SAFE"
+    assert result.abstained is False
+
+
+@pytest.mark.asyncio
+async def test_run_case_live_stops_retrying_at_max_retries() -> None:
+    rate_limited = _response("CAUTION", [_finding("pattern", "unknown", error="429 RESOURCE_EXHAUSTED")])
+    graph = _FakeGraph([rate_limited, rate_limited, rate_limited])  # max_retries=2 -> 1 initial + 2 retries = 3 calls
+
+    result = await run_evals._run_case_live(graph, CASE, max_retries=2, base_backoff=_TINY_BACKOFF)
+
+    assert graph.call_count == 3
+    assert result.abstained is True
+
+
+@pytest.mark.asyncio
+async def test_run_case_live_does_not_retry_non_rate_limit_failure() -> None:
+    timed_out = _response("CAUTION", [_finding("pattern", "unknown", error="TimeoutError: ")])
+    graph = _FakeGraph([timed_out])
+
+    result = await run_evals._run_case_live(graph, CASE, max_retries=3, base_backoff=_TINY_BACKOFF)
+
+    assert graph.call_count == 1  # no retry -- not a rate-limit-shaped error
+    assert result.abstained is True
+
+
+@pytest.mark.asyncio
+async def test_run_live_eval_uses_cache_on_second_call(tmp_path) -> None:
+    cache_path = tmp_path / ".live_cache.json"
+    success = _response("SAFE", [_finding("pattern", "benign")])
+
+    graph = _FakeGraph([success])
+    results1 = await run_evals._run_live_eval(
+        graph, [CASE], model_name="m", use_cache=True, cache_path=cache_path, delay=0.0
+    )
+    assert graph.call_count == 1
+    assert results1[0].verdict_level == "SAFE"
+    assert json.loads(cache_path.read_text(encoding="utf-8"))
+
+    # Second run: a graph with no queued responses at all -- if the cache
+    # weren't hit, ainvoke() would raise IndexError popping an empty list.
+    graph2 = _FakeGraph([])
+    results2 = await run_evals._run_live_eval(
+        graph2, [CASE], model_name="m", use_cache=True, cache_path=cache_path, delay=0.0
+    )
+    assert graph2.call_count == 0
+    assert results2[0].verdict_level == "SAFE"
+
+
+@pytest.mark.asyncio
+async def test_run_live_eval_no_cache_forces_fresh_call(tmp_path) -> None:
+    cache_path = tmp_path / ".live_cache.json"
+    success = _response("SAFE", [_finding("pattern", "benign")])
+
+    graph = _FakeGraph([success])
+    await run_evals._run_live_eval(graph, [CASE], model_name="m", use_cache=True, cache_path=cache_path, delay=0.0)
+
+    graph2 = _FakeGraph([success])
+    results = await run_evals._run_live_eval(
+        graph2, [CASE], model_name="m", use_cache=False, cache_path=cache_path, delay=0.0
+    )
+    assert graph2.call_count == 1
+    assert results[0].verdict_level == "SAFE"
+
+
+@pytest.mark.asyncio
+async def test_run_live_eval_different_model_name_is_a_cache_miss(tmp_path) -> None:
+    cache_path = tmp_path / ".live_cache.json"
+    success = _response("SAFE", [_finding("pattern", "benign")])
+
+    graph = _FakeGraph([success])
+    await run_evals._run_live_eval(graph, [CASE], model_name="model-a", use_cache=True, cache_path=cache_path, delay=0.0)
+
+    graph2 = _FakeGraph([success])
+    results = await run_evals._run_live_eval(
+        graph2, [CASE], model_name="model-b", use_cache=True, cache_path=cache_path, delay=0.0
+    )
+    assert graph2.call_count == 1  # different model -- must not reuse model-a's cached answer
+    assert results[0].verdict_level == "SAFE"
