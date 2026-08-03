@@ -9,8 +9,9 @@ from typing import Any, NamedTuple
 
 from core.agents import registry
 from core.agents.base import Agent, Reason
+from core.llm_provider import check_model_availability
 from core.orchestrator.graph import DomainConfig, build_graph
-from domains.suraksha.agents.pattern_agent import PatternAgent
+from domains.suraksha.agents.pattern_agent import DEFAULT_MODEL_NAME, PatternAgent
 from domains.suraksha.agents.reporting_agent import route
 from domains.suraksha.agents.rules_agent import RulesAgent
 from domains.suraksha.constants import OFFICIAL_CHANNELS, STATIC_FALLBACK_RESPONSE
@@ -19,6 +20,8 @@ logger = logging.getLogger(__name__)
 
 _PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 _I18N_PATH = Path(__file__).resolve().parent / "i18n" / "en.json"
+
+_DEFAULT_PROVIDER = "gemini"
 
 _VISION_UNREADABLE_REASON = Reason(code="V001_IMAGE_UNREADABLE", message_key="vision.image_unreadable")
 
@@ -44,15 +47,26 @@ def llm_available() -> bool:
     return bool(os.environ.get("MODEL_API_KEY"))
 
 
-def build_domain_config() -> DomainConfig:
+def build_domain_config(vision_enabled: bool | None = None) -> DomainConfig:
+    if vision_enabled is None:
+        # Standalone/test callers that don't care about the live model check
+        # (e.g. build_graph(agents, build_domain_config()) with a manually
+        # constructed, mocked PatternAgent) fall back to the cheap sync gate.
+        # build_suraksha_graph() below always passes the live-checked result
+        # explicitly instead of relying on this default.
+        vision_enabled = llm_available()
     return DomainConfig(
         router=route,
         translations=_load_translations(),
         official_channels=OFFICIAL_CHANNELS,
         static_fallback=STATIC_FALLBACK_RESPONSE,
-        vision_system_prompt=_load_vision_prompt() if llm_available() else None,
+        vision_system_prompt=_load_vision_prompt() if vision_enabled else None,
         vision_unreadable_reason=_VISION_UNREADABLE_REASON,
     )
+
+
+def _no_key_reason() -> str:
+    return "SURAKSHA_OFFLINE=1" if os.environ.get("SURAKSHA_OFFLINE") == "1" else "MODEL_API_KEY not set"
 
 
 def select_agents() -> list[Agent]:
@@ -79,8 +93,7 @@ def select_agents() -> list[Agent]:
     agents: list[Agent] = [RulesAgent()]
 
     if not llm_available():
-        reason = "SURAKSHA_OFFLINE=1" if os.environ.get("SURAKSHA_OFFLINE") == "1" else "MODEL_API_KEY not set"
-        logger.warning("suraksha: %s -- pattern agent (LLM) and vision extraction not available", reason)
+        logger.warning("suraksha: %s -- pattern agent (LLM) and vision extraction not available", _no_key_reason())
     else:
         agents.append(PatternAgent())
 
@@ -92,14 +105,52 @@ class SurakshaGraph(NamedTuple):
     graph: Any
     active_agents: list[str]
     vision_available: bool
+    # None when healthy. Set either when no key is configured at all (mirrors
+    # select_agents()'s own reason string) or when a key IS configured but the
+    # live check below found the specific MODEL_NAME unreachable. Exposed via
+    # GET /healthz so a degraded startup is diagnosable, not just visible.
+    degraded_reason: str | None
 
 
-def build_suraksha_graph() -> SurakshaGraph:
+async def build_suraksha_graph() -> SurakshaGraph:
+    """Same unavailable-at-startup vs failed-at-runtime split as
+    select_agents(), extended one level deeper: a *present* MODEL_API_KEY is
+    no longer taken on faith. A live, one-time check (core/llm_provider.py)
+    confirms the configured MODEL_NAME actually exists for that key before the
+    pattern agent is registered or vision is enabled. Without this, a stale or
+    misspelled MODEL_NAME would register the pattern agent successfully and
+    then 404 on every single request from then on -- silently degrading every
+    check to signal="unknown" (CAUTION floor) instead of failing once, loudly,
+    here. select_agents() itself is unchanged and still does the cheap,
+    no-network gate on its own -- this only ever *removes* the pattern agent
+    it already added, never adds one back.
+    """
     registry.clear()
     agents = select_agents()
+
+    degraded_reason: str | None
+    if not any(a.name == "pattern" for a in agents):
+        degraded_reason = _no_key_reason()
+    else:
+        degraded_reason = None
+        provider = os.environ.get("MODEL_PROVIDER", _DEFAULT_PROVIDER)
+        model_name = os.environ.get("MODEL_NAME", DEFAULT_MODEL_NAME)
+        api_key = os.environ.get("MODEL_API_KEY", "")
+        available, reason = await check_model_availability(provider, model_name, api_key)
+        if not available:
+            degraded_reason = reason
+            agents = [a for a in agents if a.name != "pattern"]
+            logger.warning("suraksha: %s -- pattern agent (LLM) and vision extraction not available", reason)
+
     for agent in agents:
         registry.register(agent)
 
-    config = build_domain_config()
+    vision_enabled = any(a.name == "pattern" for a in agents)
+    config = build_domain_config(vision_enabled)
     graph = build_graph(agents, config)
-    return SurakshaGraph(graph=graph, active_agents=[a.name for a in agents], vision_available=llm_available())
+    return SurakshaGraph(
+        graph=graph,
+        active_agents=[a.name for a in agents],
+        vision_available=vision_enabled,
+        degraded_reason=degraded_reason,
+    )

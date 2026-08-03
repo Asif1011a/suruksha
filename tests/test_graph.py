@@ -28,9 +28,8 @@ def _initial_state(text: str, money_already_lost: bool = False) -> dict:
 
 @pytest.mark.asyncio
 async def test_graph_end_to_end_scam() -> None:
-    result = await build_suraksha_graph().graph.ainvoke(
-        _initial_state("Enter your UPI PIN to receive the refund of Rs 500")
-    )
+    wiring = await build_suraksha_graph()
+    result = await wiring.graph.ainvoke(_initial_state("Enter your UPI PIN to receive the refund of Rs 500"))
     response = result["response"]
     assert response["verdict"]["level"] == "SCAM"
     assert any(r["code"] == "R001_PIN_TO_RECEIVE" for r in response["reasons"])
@@ -47,7 +46,8 @@ async def test_graph_end_to_end_without_model_api_key_stays_safe_rules_only(monk
     # agree.
     monkeypatch.delenv("MODEL_API_KEY", raising=False)
     monkeypatch.delenv("SURAKSHA_OFFLINE", raising=False)
-    result = await build_suraksha_graph().graph.ainvoke(
+    wiring = await build_suraksha_graph()
+    result = await wiring.graph.ainvoke(
         _initial_state("Rs.2,000 debited from A/c XX8891 on 12-03. Not you? Call 1800-425-3800.")
     )
     response = result["response"]
@@ -105,7 +105,8 @@ async def test_graph_pattern_alone_can_drive_caution() -> None:
 
 @pytest.mark.asyncio
 async def test_graph_money_already_lost_routes_to_financial_loss() -> None:
-    result = await build_suraksha_graph().graph.ainvoke(_initial_state("irrelevant text", money_already_lost=True))
+    wiring = await build_suraksha_graph()
+    result = await wiring.graph.ainvoke(_initial_state("irrelevant text", money_already_lost=True))
     assert result["response"]["action_plan"]["primary"]["phone"] == "1930"
 
 

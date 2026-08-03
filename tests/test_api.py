@@ -15,6 +15,7 @@ from api.main import app
 from core.memory.models import Case
 from core.vision import extract as vision_extract
 from core.vision.extract import PNG_MAGIC
+from domains.suraksha import register as register_module
 
 
 def _fetch_case(case_id: str) -> Case | None:
@@ -27,23 +28,40 @@ def _fetch_case(case_id: str) -> Case | None:
 
 def test_healthz_reports_degraded_without_pattern_agent(monkeypatch) -> None:
     # No MODEL_API_KEY set in this environment -> register.py skips the pattern
-    # agent, so /healthz should honestly report rules-only, degraded status.
+    # agent, so /healthz should honestly report rules-only, degraded status,
+    # with a reason -- the live model check never even runs (nothing to check).
     monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
     monkeypatch.delenv("MODEL_API_KEY", raising=False)
     monkeypatch.delenv("SURAKSHA_OFFLINE", raising=False)
     with TestClient(app) as client:
         response = client.get("/healthz")
         assert response.status_code == 200
-        assert response.json() == {"status": "degraded", "active_agents": ["rules"], "vision_available": False}
+        assert response.json() == {
+            "status": "degraded",
+            "active_agents": ["rules"],
+            "vision_available": False,
+            "degraded_reason": "MODEL_API_KEY not set",
+        }
+
+
+async def _fake_check_available(provider: str, model_name: str, api_key: str):
+    return True, None
+
+
+async def _fake_check_unavailable(provider: str, model_name: str, api_key: str):
+    return False, f"model {model_name!r} is not available: simulated 404"
 
 
 def test_healthz_reports_ok_when_pattern_agent_configured(monkeypatch) -> None:
     # Constructing PatternAgent only reads the prompt file off disk and stores
-    # env-var-driven config for later -- it never calls the model API, so this
-    # is safe to test without hitting a real network endpoint.
+    # env-var-driven config for later -- it never calls the model API on its
+    # own. Startup now also runs a live model-availability check though (see
+    # domains/suraksha/register.py::build_suraksha_graph), so that's faked out
+    # here too to keep this test offline.
     monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
     monkeypatch.setenv("MODEL_API_KEY", "test-key-not-a-real-credential")
     monkeypatch.delenv("SURAKSHA_OFFLINE", raising=False)
+    monkeypatch.setattr(register_module, "check_model_availability", _fake_check_available)
     with TestClient(app) as client:
         response = client.get("/healthz")
         assert response.status_code == 200
@@ -51,6 +69,26 @@ def test_healthz_reports_ok_when_pattern_agent_configured(monkeypatch) -> None:
         assert body["status"] == "ok"
         assert set(body["active_agents"]) == {"rules", "pattern"}
         assert body["vision_available"] is True
+        assert body["degraded_reason"] is None
+
+
+def test_healthz_reports_degraded_reason_when_configured_model_unavailable(monkeypatch) -> None:
+    # A key IS present, but the live check finds the configured MODEL_NAME
+    # unreachable (e.g. retired/misspelled) -- this is the exact failure mode
+    # this check exists to catch: without it, the pattern agent would register
+    # successfully and then 404 on every request from here on.
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+    monkeypatch.setenv("MODEL_API_KEY", "test-key-not-a-real-credential")
+    monkeypatch.delenv("SURAKSHA_OFFLINE", raising=False)
+    monkeypatch.setattr(register_module, "check_model_availability", _fake_check_unavailable)
+    with TestClient(app) as client:
+        response = client.get("/healthz")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "degraded"
+        assert body["active_agents"] == ["rules"]
+        assert body["vision_available"] is False
+        assert "not available" in body["degraded_reason"]
 
 
 def test_check_endpoint_returns_fused_verdict(monkeypatch) -> None:
@@ -146,6 +184,7 @@ def test_oversize_image_rejected(monkeypatch) -> None:
     monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
     monkeypatch.setenv("MODEL_API_KEY", "test-key-not-a-real-credential")
     monkeypatch.setattr(vision_extract, "_MAX_IMAGE_BYTES", 10)
+    monkeypatch.setattr(register_module, "check_model_availability", _fake_check_available)
     with TestClient(app) as client:
         oversized = PNG_MAGIC + b"0" * 20
         response = client.post(
@@ -159,6 +198,7 @@ def test_oversize_image_rejected(monkeypatch) -> None:
 def test_wrong_type_image_rejected(monkeypatch) -> None:
     monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
     monkeypatch.setenv("MODEL_API_KEY", "test-key-not-a-real-credential")
+    monkeypatch.setattr(register_module, "check_model_availability", _fake_check_available)
     with TestClient(app) as client:
         response = client.post(
             "/v1/check",

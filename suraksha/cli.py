@@ -20,7 +20,7 @@ def _build_input(message: str, money_already_lost: bool) -> dict:
 
 
 async def _run_check(message: str, money_already_lost: bool) -> int:
-    wiring = build_suraksha_graph()
+    wiring = await build_suraksha_graph()
     result = await wiring.graph.ainvoke(_build_input(message, money_already_lost))
     response = result["response"]
 

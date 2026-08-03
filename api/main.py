@@ -46,10 +46,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.engine = engine
     app.state.sessionmaker = make_sessionmaker(engine)
 
-    wiring = build_suraksha_graph()
+    wiring = await build_suraksha_graph()
     app.state.graph = wiring.graph
     app.state.active_agents = wiring.active_agents
     app.state.vision_available = wiring.vision_available
+    app.state.degraded_reason = wiring.degraded_reason
 
     yield
 
@@ -72,6 +73,7 @@ async def healthz() -> dict:
         "status": "degraded" if degraded else "ok",
         "active_agents": active,
         "vision_available": app.state.vision_available,
+        "degraded_reason": app.state.degraded_reason if degraded else None,
     }
 
 
