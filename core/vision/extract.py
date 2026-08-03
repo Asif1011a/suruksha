@@ -27,11 +27,13 @@ _DEFAULT_PROVIDER = "gemini"
 # domains/) -- keep both in sync by hand if this changes.
 _DEFAULT_MODEL_NAME = "gemini-flash-latest"
 
-# Deliberately shorter than the graph's 2.5s per-agent asyncio.wait_for (this
-# call happens in the normalize node, before any agent even runs, and vision
-# models are typically slower than a text-only call) -- see
-# domains/suraksha/agents/pattern_agent.py's _MODEL_TIMEOUT_SECONDS for the
-# same reasoning.
+# Not nested under core/orchestrator/graph.py::_AGENT_TIMEOUT_SECONDS the way
+# domains/suraksha/agents/pattern_agent.py::_MODEL_TIMEOUT_SECONDS is: this
+# call happens in the normalize node, before the agent fan-out even starts,
+# so no outer per-node asyncio.wait_for wraps it -- this is the only bound on
+# it, self-contained. Matches the pattern agent's 4.0s (vision models are
+# typically slower than a text-only call, if anything this could stand to be
+# longer, not shorter).
 _VISION_TIMEOUT_SECONDS = 4.0
 
 _MAX_IMAGE_BYTES = 5 * 1024 * 1024

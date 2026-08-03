@@ -1,6 +1,6 @@
 """End-to-end tests for core/orchestrator/graph.py, via the real Suraksha wiring
 (domains/suraksha/register.py) plus a synthetic slow agent to exercise the
-per-node timeout without needing a 2.5s-long test.
+per-node timeout without needing a 5s-long test.
 """
 from __future__ import annotations
 

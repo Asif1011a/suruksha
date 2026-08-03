@@ -27,7 +27,16 @@ from core.orchestrator.aggregator import aggregate
 from core.orchestrator.state import CaseState, Entities
 from core.vision.extract import VisionCaller, extract
 
-_AGENT_TIMEOUT_SECONDS = 2.5
+# Must stay above every individual agent's own internal call timeout (pattern
+# agent: domains/suraksha/agents/pattern_agent.py::_MODEL_TIMEOUT_SECONDS,
+# currently 4.0s) -- this is a generic backstop, not the primary timeout. If
+# it were <= an agent's internal timeout, this wrapper would always win the
+# race and the agent's own, more specific "model call timed out" error
+# message would never actually be produced; the agent would look like it
+# just silently vanished instead. Vision extraction (core/vision/extract.py)
+# runs inside the normalize node, before any agent node, so it isn't wrapped
+# by this constant at all -- its own _VISION_TIMEOUT_SECONDS is self-contained.
+_AGENT_TIMEOUT_SECONDS = 5.0
 
 _DEFAULT_ENTITIES: Entities = {
     "urls": [],

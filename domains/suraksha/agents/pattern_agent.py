@@ -39,11 +39,15 @@ _DEFAULT_PROVIDER = "gemini"
 DEFAULT_MODEL_NAME = "gemini-flash-latest"
 _DEFAULT_CACHE_SIZE = 256
 
-# Deliberately shorter than the graph's own 2.5s per-agent asyncio.wait_for
-# (core/orchestrator/graph.py). If this agent's own timeout were >= 2.5s, the
-# graph's generic wrapper would always win the race and this agent's specific
-# "model call timed out" error message would never actually be produced.
-_MODEL_TIMEOUT_SECONDS = 2.0
+# Deliberately shorter than the graph's own per-agent asyncio.wait_for
+# (core/orchestrator/graph.py::_AGENT_TIMEOUT_SECONDS, 5.0s) -- see that
+# constant's comment for why the nesting has to go this direction. Was 2.0s
+# until a live eval run showed p95 latency landing right at that bound
+# (2015ms across 135 cases): genuine, valid responses were being killed as
+# timeouts under real network variance, not just genuinely slow/hung calls.
+# 4.0s gives real responses room to land while still being a real bound, not
+# a rubber-stamp.
+_MODEL_TIMEOUT_SECONDS = 4.0
 
 _VALID_SIGNALS = {"benign", "suspicious", "malicious"}
 
