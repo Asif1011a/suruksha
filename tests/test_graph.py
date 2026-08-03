@@ -63,6 +63,13 @@ def _pattern_caller(signal: str, confidence: float, reason_codes: list[str] | No
     return caller
 
 
+def _failing_pattern_caller():
+    async def caller(system_prompt: str, text: str) -> str:
+        raise RuntimeError("simulated model failure")
+
+    return caller
+
+
 @pytest.mark.asyncio
 async def test_graph_safe_when_both_agents_configured_and_agree() -> None:
     # With a working (mocked) pattern agent, both agents genuinely participate --
@@ -130,3 +137,47 @@ async def test_graph_agent_timeout_yields_unknown_and_caution_floor(monkeypatch)
     assert len(result["findings"]) == 1
     assert result["findings"][0].signal == "unknown"
     assert result["verdict"]["level"] == "CAUTION"
+    # translations is deliberately empty above -- _resolve() falls back to the
+    # raw key, which is enough to prove the *right key* was chosen (the
+    # "check incomplete" branch, driven by the unknown finding) without
+    # depending on the real Suraksha copy tested separately below.
+    assert result["response"]["reasons"] == []
+    assert result["response"]["verdict_message"] == "verdict.caution_check_incomplete"
+
+
+@pytest.mark.asyncio
+async def test_graph_caution_with_unknown_agent_explains_check_incomplete() -> None:
+    # Same scenario as above but through the real Suraksha wiring (real
+    # translations), so this asserts the actual user-facing copy: a CAUTION
+    # verdict with zero reasons must never pair with "Some red flags were
+    # found" (verdict.caution) -- that's the exact contradiction reported live.
+    agents = [RulesAgent(), PatternAgent(model_caller=_failing_pattern_caller())]
+    graph = build_graph(agents, build_domain_config())
+
+    result = await graph.ainvoke(
+        _initial_state("Rs.2,000 debited from A/c XX8891 on 12-03. Not you? Call 1800-425-3800.")
+    )
+    response = result["response"]
+    assert response["verdict"]["level"] == "CAUTION"
+    assert response["reasons"] == []
+    assert response["verdict_message"] != "Some red flags were found. Proceed with caution."
+    assert "couldn't fully check" in response["verdict_message"]
+
+
+@pytest.mark.asyncio
+async def test_graph_caution_with_no_reasons_and_no_unknown_agent_still_explains_why() -> None:
+    # CAUTION reached purely through weighted fusion (no agent returned
+    # "unknown") but with an empty reasons list -- e.g. the pattern agent
+    # emitting a non-benign signal with no reason codes. This must get the
+    # weaker, honest fallback copy, not "check incomplete" (nothing failed)
+    # and not the false "some red flags were found" default.
+    agents = [RulesAgent(), PatternAgent(model_caller=_pattern_caller("malicious", 1.0, []))]
+    graph = build_graph(agents, build_domain_config())
+
+    result = await graph.ainvoke(_initial_state("some ordinary-looking text with no rule match"))
+    response = result["response"]
+    assert response["verdict"]["level"] == "CAUTION"
+    assert response["reasons"] == []
+    assert all(f.signal != "unknown" for f in result["findings"])
+    assert response["verdict_message"] != "Some red flags were found. Proceed with caution."
+    assert "ambiguous signals" in response["verdict_message"]

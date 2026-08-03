@@ -16,6 +16,8 @@
 
     "verdict.scam": "This looks like a scam.",
     "verdict.caution": "Some red flags were found. Proceed with caution.",
+    "verdict.caution_check_incomplete": "We couldn't fully check this message -- one of our automated checks was unavailable or failed, so we can't yet confirm it's safe. No red flags were found by the checks that did complete, but proceed carefully and consider trying again.",
+    "verdict.caution_unspecified": "This message has some ambiguous signals that didn't clearly resolve as safe, even though no single red flag stood out. Proceed carefully.",
     "verdict.safe": "No red flags found in this message. This is not a guarantee that it is safe.",
 
     "checklist.call_log_screenshot": "Screenshot of the call log",

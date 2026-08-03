@@ -200,9 +200,24 @@ def make_respond_node(config: DomainConfig) -> Callable[[CaseState], Coroutine[A
         # pipeline ran.
         checks_run = sorted({finding.agent for finding in state["findings"]})
 
+        # A CAUTION verdict with an empty reasons list would otherwise pair a
+        # warning icon with "Some red flags were found" (verdict.caution) even
+        # though none did -- self-contradictory. CAUTION with zero reasons is
+        # reachable by design (the aggregator's unknown-floor and
+        # unanimous-suspicion-floor safety properties can each produce it), so
+        # it must say plainly why, not be hidden. An agent returning
+        # signal="unknown" is the diagnosable case (something failed); anything
+        # else that lands on CAUTION with no reasons gets a strictly weaker,
+        # honest fallback instead of the (false) "some red flags were found" copy.
+        if verdict["level"] == "CAUTION" and not reasons:
+            has_unknown = any(f.signal == "unknown" for f in state["findings"])
+            verdict_message_key = "verdict.caution_check_incomplete" if has_unknown else "verdict.caution_unspecified"
+        else:
+            verdict_message_key = f"verdict.{verdict['level'].lower()}"
+
         response = {
             "verdict": {"level": verdict["level"], "score": verdict["score"]},
-            "verdict_message": _resolve(f"verdict.{verdict['level'].lower()}", {}, config.translations, language),
+            "verdict_message": _resolve(verdict_message_key, {}, config.translations, language),
             "reasons": reasons,
             "action_plan": {**action_plan, "checklist": resolved_checklist},
             "checks_run": checks_run,
