@@ -30,3 +30,13 @@ pythonpath = ["."]
 asyncio_mode = "strict"
 markers = ["live: hits a real model API; needs MODEL_API_KEY, skipped by default"]
 addopts = "-m 'not live'"
+
+# Without this, `mypy .` finds evals/run_evals.py twice under two different
+# module names -- once as top-level "run_evals" (evals/ has no __init__.py),
+# once as "evals.run_evals" (tests/test_run_evals.py imports it that way,
+# matching evals/run_evals.py's own sys.path.insert(repo_root) at runtime).
+# explicit_package_bases tells mypy to resolve both consistently from the
+# repo root instead of guessing two different identities for one file.
+[tool.mypy]
+explicit_package_bases = true
+mypy_path = [".", "tests"]

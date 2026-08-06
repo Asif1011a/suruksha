@@ -15,7 +15,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core.agents.base import AgentFinding
+from core.agents.base import AgentFinding, Signal
 from evals import run_evals
 
 _TINY_BACKOFF = 0.01
@@ -23,7 +23,7 @@ _TINY_BACKOFF = 0.01
 CASE = {"id": "c1", "input": "hello", "kind": "text", "label": "legit", "category": "bank_alert_legit"}
 
 
-def _finding(agent: str, signal: str, error: str | None = None) -> AgentFinding:
+def _finding(agent: str, signal: Signal, error: str | None = None) -> AgentFinding:
     return AgentFinding(agent=agent, signal=signal, confidence=0.0, reasons=[], evidence=[], latency_ms=5, error=error)
 
 

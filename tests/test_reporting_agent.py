@@ -8,6 +8,7 @@ end-to-end tests never happened to hit.
 from __future__ import annotations
 
 import pytest
+from conftest import make_case_state
 
 from domains.suraksha.agents.reporting_agent import route
 
@@ -23,7 +24,7 @@ from domains.suraksha.agents.reporting_agent import route
     ids=["no_verdict_yet", "SAFE", "CAUTION", "SCAM"],
 )
 def test_money_already_lost_routes_to_financial_loss_regardless_of_verdict(verdict) -> None:
-    state = {"money_already_lost": True, "verdict": verdict}
+    state = make_case_state("irrelevant text", money_already_lost=True, verdict=verdict)
     result = route(state)
     assert result["primary"]["name"] == "National Cybercrime Helpline"
     assert result["primary"]["phone"] == "1930"
@@ -40,7 +41,7 @@ def test_money_already_lost_routes_to_financial_loss_regardless_of_verdict(verdi
     ids=["SCAM", "CAUTION", "SAFE"],
 )
 def test_verdict_routing_when_money_not_lost(verdict, expected_primary_name) -> None:
-    state = {"money_already_lost": False, "verdict": verdict}
+    state = make_case_state("irrelevant text", money_already_lost=False, verdict=verdict)
     result = route(state)
     if expected_primary_name is None:
         assert result["primary"] is None

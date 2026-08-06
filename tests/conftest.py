@@ -8,7 +8,7 @@ from __future__ import annotations
 from core.orchestrator.state import CaseState
 
 
-def make_case_state(text: str) -> CaseState:
+def make_case_state(text: str, *, money_already_lost: bool = False, verdict: dict | None = None) -> CaseState:
     """A fully-populated CaseState for tests that call an agent's run() directly,
     bypassing the graph's ingest/normalize nodes that would otherwise fill this in.
     """
@@ -19,9 +19,9 @@ def make_case_state(text: str) -> CaseState:
         "language": "en",
         "extracted_text": text,
         "entities": {"urls": [], "upi_vpas": [], "phone_numbers": [], "amounts": [], "claimed_sender": None},
-        "money_already_lost": False,
+        "money_already_lost": money_already_lost,
         "findings": [],
-        "verdict": None,
+        "verdict": verdict,
         "action_plan": None,
         "response": None,
     }
