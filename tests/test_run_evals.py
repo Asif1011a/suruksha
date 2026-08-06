@@ -178,3 +178,60 @@ async def test_run_live_eval_different_model_name_is_a_cache_miss(tmp_path) -> N
     )
     assert graph2.call_count == 1  # different model -- must not reuse model-a's cached answer
     assert results[0].verdict_level == "SAFE"
+
+
+def _case(case_id: str) -> dict:
+    # input must differ per case too -- _case_cache_key hashes on input, not
+    # id, so same-input cases would collide into one cache entry.
+    return {**CASE, "id": case_id, "input": f"hello {case_id}"}
+
+
+@pytest.mark.asyncio
+async def test_run_live_eval_limit_caps_new_calls(tmp_path) -> None:
+    cache_path = tmp_path / ".live_cache.json"
+    cases = [_case("c1"), _case("c2"), _case("c3")]
+    success = _response("SAFE", [_finding("pattern", "benign")])
+    graph = _FakeGraph([success])  # only one queued response -- a second call would raise
+
+    results = await run_evals._run_live_eval(
+        graph, cases, model_name="m", use_cache=True, cache_path=cache_path, delay=0.0, limit=1
+    )
+
+    assert graph.call_count == 1
+    assert [r.case_id for r in results] == ["c1"]  # c2, c3 left unattempted this run
+
+
+@pytest.mark.asyncio
+async def test_run_live_eval_limit_does_not_count_cache_hits(tmp_path) -> None:
+    cache_path = tmp_path / ".live_cache.json"
+    cases = [_case("c1"), _case("c2"), _case("c3")]
+    success = _response("SAFE", [_finding("pattern", "benign")])
+
+    # Prime the cache for c1 only.
+    graph1 = _FakeGraph([success])
+    await run_evals._run_live_eval(graph1, [_case("c1")], model_name="m", use_cache=True, cache_path=cache_path, delay=0.0)
+
+    # limit=1 with c1 already cached: c1 is free (cache hit), c2 is the one
+    # new call allowed, c3 stays unattempted.
+    graph2 = _FakeGraph([success])
+    results = await run_evals._run_live_eval(
+        graph2, cases, model_name="m", use_cache=True, cache_path=cache_path, delay=0.0, limit=1
+    )
+
+    assert graph2.call_count == 1
+    assert [r.case_id for r in results] == ["c1", "c2"]
+
+
+@pytest.mark.asyncio
+async def test_run_live_eval_no_limit_processes_everything(tmp_path) -> None:
+    cache_path = tmp_path / ".live_cache.json"
+    cases = [_case("c1"), _case("c2")]
+    success = _response("SAFE", [_finding("pattern", "benign")])
+    graph = _FakeGraph([success, success])
+
+    results = await run_evals._run_live_eval(
+        graph, cases, model_name="m", use_cache=True, cache_path=cache_path, delay=0.0, limit=None
+    )
+
+    assert graph.call_count == 2
+    assert [r.case_id for r in results] == ["c1", "c2"]

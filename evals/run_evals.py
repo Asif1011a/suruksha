@@ -6,6 +6,7 @@ docs/suraksha-architecture.md §10).
     python evals/run_evals.py --mock-error-rate 0.2                # noisier stub
     python evals/run_evals.py --live                              # real pattern agent, needs MODEL_API_KEY
     python evals/run_evals.py --live --delay 3.0                   # throttled, for tight quotas
+    python evals/run_evals.py --live --delay 3 --limit 15           # 15 new calls today, spread across days
     python evals/run_evals.py --live --no-cache                    # force a fresh call for every case
     python evals/run_evals.py --baseline evals/results/baseline.json   # fail if FN rate rose
 
@@ -31,6 +32,12 @@ some models) -- two things exist specifically to protect that budget:
     a call is actually rate-limited, so there's no cost to leaving it on. It
     cannot help a genuinely exhausted *daily* quota (that needs a day, not a
     few seconds of backoff); it exists for transient/per-minute limits.
+  - --limit N caps how many *new* (uncached) calls a single run makes.
+    Cached cases are free and don't count against it. Meant to be re-run
+    daily under a small daily cap (e.g. --limit 15 against a 20/day quota,
+    leaving headroom) until the cache covers the whole golden set -- at that
+    point a plain --live run reports the full table from cache alone, no
+    quota spent.
 """
 from __future__ import annotations
 
@@ -270,12 +277,21 @@ async def _run_live_eval(
     use_cache: bool,
     cache_path: Path,
     delay: float,
+    limit: int | None = None,
     max_retries: int = 3,
     base_backoff: float = 5.0,
 ) -> list[EvalResult]:
+    """limit caps how many *uncached* cases actually make a live call in this
+    invocation -- cached cases are free (already answered) and don't count
+    against it. Once the limit is hit, remaining cases are left unprocessed
+    entirely rather than included as some kind of placeholder result, so a
+    run spread across several days (each with its own --limit under a daily
+    quota) can be repeated until the cache covers the full golden set.
+    """
     cache = _load_live_cache(cache_path) if use_cache else {}
     results: list[EvalResult] = []
     cache_hits = 0
+    live_calls = 0
     for case in cases:
         key = _case_cache_key(case, model_name)
         if use_cache and key in cache:
@@ -293,8 +309,12 @@ async def _run_live_eval(
             cache_hits += 1
             continue
 
+        if limit is not None and live_calls >= limit:
+            break
+
         result = await _run_case_live(graph, case, max_retries=max_retries, base_backoff=base_backoff)
         results.append(result)
+        live_calls += 1
         if use_cache:
             cache[key] = {
                 "verdict_level": result.verdict_level,
@@ -309,6 +329,12 @@ async def _run_live_eval(
 
     if use_cache and cache_hits:
         print(f"live cache: {cache_hits}/{len(cases)} case(s) served from {cache_path}, not re-called")
+    if limit is not None and len(results) < len(cases):
+        remaining = len(cases) - len(results)
+        print(
+            f"live limit: stopped after {live_calls} new call(s) (--limit {limit}); "
+            f"{remaining} case(s) not yet attempted -- re-run (same MODEL_NAME) to continue filling the cache"
+        )
     return results
 
 
@@ -465,11 +491,22 @@ def main(argv: list[str] | None = None) -> int:
         help="force a fresh --live call for every case instead of reusing evals/results/.live_cache.json "
         "(ignored under --mock-llm)",
     )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="only make live calls for the first N uncached cases; cases already in the cache don't count "
+        "against N and are still included. Cases beyond the limit are left unattempted this run, not scored "
+        "as anything -- re-run (same MODEL_NAME) daily to keep filling the cache under a tight quota "
+        "(ignored under --mock-llm)",
+    )
     args = parser.parse_args(argv)
     if not 0.0 <= args.mock_error_rate <= 1.0:
         raise SystemExit("--mock-error-rate must be between 0.0 and 1.0")
     if args.delay < 0.0:
         raise SystemExit("--delay must be >= 0.0")
+    if args.limit is not None and args.limit < 1:
+        raise SystemExit("--limit must be >= 1")
 
     cases = load_golden_cases(args.golden)
     graph = _build_eval_graph(live=args.live, mock_error_rate=args.mock_error_rate)
@@ -483,6 +520,7 @@ def main(argv: list[str] | None = None) -> int:
                 use_cache=not args.no_cache,
                 cache_path=_LIVE_CACHE_PATH,
                 delay=args.delay,
+                limit=args.limit,
             )
         )
     else:
