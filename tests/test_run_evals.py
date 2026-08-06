@@ -61,19 +61,30 @@ def test_live_cache_load_survives_corrupt_file(tmp_path) -> None:
     assert run_evals._load_live_cache(path) == {}
 
 
-def test_looks_like_rate_limit_true_on_429_marker() -> None:
+def test_looks_like_retryable_failure_true_on_429_marker() -> None:
     findings = [_finding("pattern", "unknown", error="ClientError: 429 RESOURCE_EXHAUSTED. Quota exceeded")]
-    assert run_evals._looks_like_rate_limit(findings) is True
+    assert run_evals._looks_like_retryable_failure(findings) is True
 
 
-def test_looks_like_rate_limit_false_on_other_error() -> None:
+def test_looks_like_retryable_failure_true_on_timeout() -> None:
+    # A client-side timeout is retryable too: pattern_agent.py's own
+    # _MODEL_TIMEOUT_SECONDS applies to a single call, but a rate-limited or
+    # congested server can take longer than that to actually return its 429
+    # -- the client cancels first, and the resulting error is a bare
+    # "TimeoutError: ", never the 429 text. Without this, exactly the cases
+    # this retry loop exists for never matched and abstained permanently.
     findings = [_finding("pattern", "unknown", error="TimeoutError: ")]
-    assert run_evals._looks_like_rate_limit(findings) is False
+    assert run_evals._looks_like_retryable_failure(findings) is True
 
 
-def test_looks_like_rate_limit_false_when_nothing_unknown() -> None:
+def test_looks_like_retryable_failure_false_on_genuine_parse_failure() -> None:
+    findings = [_finding("pattern", "unknown", error="malformed JSON: Expecting value")]
+    assert run_evals._looks_like_retryable_failure(findings) is False
+
+
+def test_looks_like_retryable_failure_false_when_nothing_unknown() -> None:
     findings = [_finding("pattern", "benign")]
-    assert run_evals._looks_like_rate_limit(findings) is False
+    assert run_evals._looks_like_retryable_failure(findings) is False
 
 
 class _FakeGraph:
@@ -101,6 +112,24 @@ async def test_run_case_live_retries_on_rate_limit_then_succeeds() -> None:
     assert graph.call_count == 2
     assert result.verdict_level == "SAFE"
     assert result.abstained is False
+    assert result.backoff_ms == int(_TINY_BACKOFF * 1000)  # one retry -> one backoff sleep counted
+
+
+@pytest.mark.asyncio
+async def test_run_case_live_retries_on_timeout_then_succeeds() -> None:
+    # The scenario this whole fix is for: pattern_agent.py's own
+    # _MODEL_TIMEOUT_SECONDS fired before a rate-limited/congested server
+    # returned its 429, so the error is a bare timeout -- previously not
+    # retried at all (see test_looks_like_retryable_failure_true_on_timeout).
+    timed_out = _response("CAUTION", [_finding("pattern", "unknown", error="TimeoutError: ")])
+    success = _response("SAFE", [_finding("pattern", "benign")])
+    graph = _FakeGraph([timed_out, success])
+
+    result = await run_evals._run_case_live(graph, CASE, max_retries=3, base_backoff=_TINY_BACKOFF)
+
+    assert graph.call_count == 2
+    assert result.verdict_level == "SAFE"
+    assert result.abstained is False
 
 
 @pytest.mark.asyncio
@@ -112,17 +141,30 @@ async def test_run_case_live_stops_retrying_at_max_retries() -> None:
 
     assert graph.call_count == 3
     assert result.abstained is True
+    # Two retries -> two backoff sleeps: base*2**0 + base*2**1 = 3*base.
+    assert result.backoff_ms == int(_TINY_BACKOFF * 1000) + int(_TINY_BACKOFF * 2 * 1000)
 
 
 @pytest.mark.asyncio
-async def test_run_case_live_does_not_retry_non_rate_limit_failure() -> None:
-    timed_out = _response("CAUTION", [_finding("pattern", "unknown", error="TimeoutError: ")])
-    graph = _FakeGraph([timed_out])
+async def test_run_case_live_no_retry_means_zero_backoff() -> None:
+    success = _response("SAFE", [_finding("pattern", "benign")])
+    graph = _FakeGraph([success])
 
     result = await run_evals._run_case_live(graph, CASE, max_retries=3, base_backoff=_TINY_BACKOFF)
 
-    assert graph.call_count == 1  # no retry -- not a rate-limit-shaped error
+    assert result.backoff_ms == 0
+
+
+@pytest.mark.asyncio
+async def test_run_case_live_does_not_retry_genuine_parse_failure() -> None:
+    malformed = _response("CAUTION", [_finding("pattern", "unknown", error="malformed JSON: Expecting value")])
+    graph = _FakeGraph([malformed])
+
+    result = await run_evals._run_case_live(graph, CASE, max_retries=3, base_backoff=_TINY_BACKOFF)
+
+    assert graph.call_count == 1  # no retry -- not a retryable-shaped error
     assert result.abstained is True
+    assert result.backoff_ms == 0
 
 
 @pytest.mark.asyncio

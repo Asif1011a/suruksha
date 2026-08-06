@@ -40,8 +40,13 @@ class EvalResult:
     category: str
     true_label: str  # "scam" | "legit"
     verdict_level: str  # "SCAM" | "CAUTION" | "SAFE"
-    latency_ms: int
+    latency_ms: int  # time spent in the model call(s) that produced this result, excluding backoff_ms
     abstained: bool = False  # True iff any agent finding for this case was signal="unknown"
+    # Time spent asleep in retry backoff for this case (evals/run_evals.py's
+    # --live retry loop only; always 0 for mock/cached/non-retried results).
+    # Kept separate from latency_ms so p95 latency measures the model, not
+    # how long a rate-limited run sat waiting between attempts.
+    backoff_ms: int = 0
 
     @property
     def predicted(self) -> str:

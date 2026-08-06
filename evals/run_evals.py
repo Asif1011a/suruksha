@@ -93,11 +93,22 @@ _LIVE_CACHE_PATH = _RESULTS_DIR / ".live_cache.json"
 
 # Substrings looked for in an agent's AgentFinding.error to decide whether an
 # abstention is worth retrying with backoff, rather than accepted as a
-# genuine parse/timeout failure. Deliberately loose (substring match, not a
+# genuine, non-transient failure. Deliberately loose (substring match, not a
 # parsed status code) -- google-genai's ClientError message text is the only
 # thing available here, and matching too narrowly risks silently not
 # retrying a rate limit phrased slightly differently by a future SDK version.
-_RATE_LIMIT_MARKERS = ("429", "RESOURCE_EXHAUSTED", "rate limit", "quota")
+#
+# "TimeoutError" is in this list too, not just the explicit rate-limit
+# markers: domains/suraksha/agents/pattern_agent.py's own
+# _MODEL_TIMEOUT_SECONDS (4.0s) applies to a single model call, but a server
+# that's rate-limiting or congested can take longer than that to actually
+# return its 429 -- the client-side asyncio.wait_for cancels first, and the
+# resulting AgentFinding.error is a bare "TimeoutError: " (see
+# tests/test_pattern_agent.py::test_timeout_yields_unknown), never the 429
+# text at all. Without treating that as retryable, exactly the cases this
+# retry loop exists for -- rate-limited ones -- never matched the markers
+# below and abstained permanently after one attempt.
+_RETRYABLE_ERROR_MARKERS = ("429", "RESOURCE_EXHAUSTED", "rate limit", "quota", "TimeoutError")
 
 
 # A signal-aware stand-in for the real pattern agent: keyword markers grouped by
@@ -227,35 +238,44 @@ def _save_live_cache(path: Path, cache: dict[str, dict]) -> None:
     path.write_text(json.dumps(cache, indent=2, sort_keys=True), encoding="utf-8")
 
 
-def _looks_like_rate_limit(findings: list) -> bool:
+def _looks_like_retryable_failure(findings: list) -> bool:
     return any(
-        f.signal == "unknown" and f.error and any(marker in f.error for marker in _RATE_LIMIT_MARKERS)
+        f.signal == "unknown" and f.error and any(marker in f.error for marker in _RETRYABLE_ERROR_MARKERS)
         for f in findings
     )
 
 
 async def _run_case_live(graph: Any, case: dict, *, max_retries: int, base_backoff: float) -> EvalResult:
     """Like core/evals/harness.py::run_case, but retries with exponential
-    backoff when a finding's error looks like a rate limit. harness.run_case
-    only returns the final EvalResult, not the raw findings a retry decision
-    needs, so this reimplements its small amount of graph-invocation glue
-    rather than threading a retry policy through the domain-agnostic harness
-    for one caller's use.
+    backoff when a finding's error looks retryable (see
+    _RETRYABLE_ERROR_MARKERS). harness.run_case only returns the final
+    EvalResult, not the raw findings a retry decision needs, so this
+    reimplements its small amount of graph-invocation glue rather than
+    threading a retry policy through the domain-agnostic harness for one
+    caller's use.
+
+    latency_ms times only the model call itself (each attempt's own
+    graph.ainvoke(), individually -- never the retry loop as a whole);
+    backoff_ms accumulates the sleeps between attempts separately, so a p95
+    computed from latency_ms alone measures the model, not how long this
+    case sat waiting on backoff.
     """
     attempt = 0
+    backoff_ms = 0
     while True:
         start = time.perf_counter()
         result = await graph.ainvoke({"raw_input": raw_input_for(case), "money_already_lost": False})
         latency_ms = int((time.perf_counter() - start) * 1000)
         findings = result["findings"]
-        if attempt < max_retries and _looks_like_rate_limit(findings):
+        if attempt < max_retries and _looks_like_retryable_failure(findings):
             backoff = base_backoff * (2**attempt)
             print(
-                f"  rate-limited on case {case['id']!r}, retrying in {backoff:.0f}s "
+                f"  retryable failure on case {case['id']!r}, retrying in {backoff:.0f}s "
                 f"(attempt {attempt + 1}/{max_retries})",
                 file=sys.stderr,
             )
             await asyncio.sleep(backoff)
+            backoff_ms += int(backoff * 1000)
             attempt += 1
             continue
         abstained = any(f.signal == "unknown" for f in findings)
@@ -266,6 +286,7 @@ async def _run_case_live(graph: Any, case: dict, *, max_retries: int, base_backo
             verdict_level=result["response"]["verdict"]["level"],
             latency_ms=latency_ms,
             abstained=abstained,
+            backoff_ms=backoff_ms,
         )
 
 
@@ -358,7 +379,15 @@ def _fmt(v: float | None) -> str:
     return f"{v:.2f}" if isinstance(v, float) else "n/a"
 
 
-def _print_table(overall: Metrics, by_category: dict[str, Metrics], p95: float, fn_rate: float | None) -> None:
+def _print_table(
+    overall: Metrics,
+    by_category: dict[str, Metrics],
+    p95: float,
+    fn_rate: float | None,
+    *,
+    total_backoff_ms: int = 0,
+    cases_retried: int = 0,
+) -> None:
     widths = [22, 5, 6, 8, 10, 8, 6, 7]
     columns = ["category", "n", "abst", "abst%", "precision", "recall", "f1", "cost"]
     header = "".join(c.ljust(w) for c, w in zip(columns, widths))
@@ -391,7 +420,9 @@ def _print_table(overall: Metrics, by_category: dict[str, Metrics], p95: float, 
     print("".join(str(v).ljust(w) for v, w in zip(row, widths)))
     print()
     print(f"false-negative rate: {_fmt(fn_rate)}  (excludes abstained cases)")
-    print(f"p95 latency: {p95:.0f}ms")
+    print(f"p95 latency: {p95:.0f}ms  (model call time only -- excludes retry backoff, see below)")
+    if cases_retried:
+        print(f"backoff wait: {total_backoff_ms / 1000:.0f}s total across {cases_retried} retried case(s)")
     if overall.abstained:
         print(
             f"\n{overall.abstained}/{overall.n} case(s) abstained (an agent returned signal=\"unknown\") -- "
@@ -530,8 +561,10 @@ def main(argv: list[str] | None = None) -> int:
     by_category = compute_category_metrics(results)
     p95 = p95_latency_ms(results)
     fn_rate = false_negative_rate(results)
+    total_backoff_ms = sum(r.backoff_ms for r in results)
+    cases_retried = sum(1 for r in results if r.backoff_ms > 0)
 
-    _print_table(overall, by_category, p95, fn_rate)
+    _print_table(overall, by_category, p95, fn_rate, total_backoff_ms=total_backoff_ms, cases_retried=cases_retried)
 
     mode_label = "live" if args.live else "mock-llm"
     git_sha = _git_sha()
@@ -550,6 +583,10 @@ def main(argv: list[str] | None = None) -> int:
         "categories": {name: _to_jsonable(m) for name, m in by_category.items()},
         "p95_latency_ms": p95,
         "false_negative_rate": fn_rate,
+        # 0 for --mock-llm (no retries there at all). Excluded from
+        # p95_latency_ms above by construction -- see EvalResult.backoff_ms.
+        "total_backoff_ms": total_backoff_ms,
+        "cases_retried": cases_retried,
     }
 
     out_path = args.out

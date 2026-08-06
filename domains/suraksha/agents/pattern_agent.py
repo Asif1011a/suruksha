@@ -188,6 +188,16 @@ class PatternAgent(Agent):
                 error=cached.error,
             )
 
+        # Scoped to this one model call, deliberately -- not to any retry loop
+        # around it (there is none here; a caller like evals/run_evals.py's
+        # --live retry logic calls run() again from scratch for each attempt,
+        # each getting its own fresh _MODEL_TIMEOUT_SECONDS budget). A
+        # rate-limited or congested server can still take longer than this to
+        # return its 429, though -- this then fires first, as a plain
+        # TimeoutError with no HTTP status in it at all. Callers that want to
+        # retry rate limits must treat a bare timeout as retryable too, not
+        # just an explicit 429/RESOURCE_EXHAUSTED message (see
+        # evals/run_evals.py::_RETRYABLE_ERROR_MARKERS).
         try:
             raw = await asyncio.wait_for(
                 self._model_caller(self._system_prompt, redacted_text), timeout=_MODEL_TIMEOUT_SECONDS
