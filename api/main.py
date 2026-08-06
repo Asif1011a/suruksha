@@ -21,6 +21,9 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Upload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.schemas import CheckResponse
+from core import (
+    config as _dotenv,  # noqa: F401 -- loads .env before anything below reads os.environ
+)
 from core.memory.repo import create_case, init_models, make_engine, make_sessionmaker
 from core.vision.extract import sniff_image_mime_type, validate_image
 from domains.suraksha.register import build_suraksha_graph

@@ -9,6 +9,9 @@ from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import AsyncConnection, async_engine_from_config
 
+from core import (
+    config as _dotenv,  # noqa: F401 -- loads .env before _database_url() reads os.environ
+)
 from core.memory.models import Base
 from core.memory.repo import DEFAULT_DATABASE_URL
 

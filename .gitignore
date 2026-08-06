@@ -6,4 +6,5 @@ __pycache__/
 node_modules/
 web/dist/
 *.db
+.env
 evals/results/.live_cache.json
