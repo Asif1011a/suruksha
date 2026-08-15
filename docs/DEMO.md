@@ -1,0 +1,140 @@
+# Demo runbook
+
+Exact commands, the message sequence, what to say at each step, and the
+offline-mode fallback. Every command and every verdict below was run against this
+exact repo state before being written down here — not transcribed from memory.
+
+**Timing note:** a single `python -m suraksha check` invocation takes ~6.8s
+wall-clock (measured: `real 6.8s` vs `user 0.02s`), almost all of it Python/import
+startup, not actual processing — the pipeline itself resolves in tens of
+milliseconds once warm (p95 63ms across the full 135-case mock eval). **Don't run
+the demo as five separate CLI calls** — start the API once and fire requests at
+it, or use the web UI. That's the difference between a 35-second demo and a
+4-second one.
+
+## Setup (before the audience is watching)
+
+```bash
+pip install -e ".[dev]"
+DATABASE_URL="sqlite+aiosqlite:///./demo.db" uvicorn api.main:app --port 8000
+```
+
+Confirm it's healthy in a second terminal:
+```bash
+curl -s http://127.0.0.1:8000/healthz
+```
+With `MODEL_API_KEY` unset (or `SURAKSHA_OFFLINE=1`), expect
+`{"status":"degraded","active_agents":["rules"],"vision_available":false,"degraded_reason":"MODEL_API_KEY not set"}`
+— that's correct and expected for the offline fallback below, not something to fix
+before demoing it. With a valid key and a reachable `MODEL_NAME`, expect
+`{"status":"ok","active_agents":["rules","pattern"],"vision_available":true,"degraded_reason":null}`.
+
+If running online: **check `.env`'s `MODEL_NAME` isn't pinned to a retired
+snapshot before the demo, not during it** — this project has hit that exact
+failure once already (`docs/BUGS_FOUND.md` bug 5). Leave `MODEL_NAME` unset to use
+the current floating-alias default, or confirm `GET /healthz` says `"status":"ok"`
+a few minutes beforehand.
+
+## The message sequence
+
+Five requests, each demonstrating something the previous one didn't. Verified
+live against this repo, offline (`SURAKSHA_OFFLINE=1`, rules only) — the verdicts
+below don't change online, since all five are decided by a critical rule or by
+having zero rule matches; the pattern agent only *adds* CAUTION cases rules alone
+miss (see below), it never removes what rules alone already decided.
+
+**1. A critical-rule scam — UPI PIN harvesting**
+```bash
+curl -s -X POST http://127.0.0.1:8000/v1/check \
+  -F "text=Congratulations! You have received a refund of Rs 500. Enter your UPI PIN to receive the amount."
+```
+→ `SCAM`, `R001_PIN_TO_RECEIVE`, routed to Chakshu (Sanchar Saathi).
+**Say:** "This fires a deterministic rule, not a model call — a legitimate refund
+never requires your PIN, because a PIN authorizes money to *leave* your account.
+This is the fastest, cheapest, most auditable layer, and for patterns this
+well-defined it doesn't need a model at all."
+
+**2. A different critical rule — digital arrest**
+```bash
+curl -s -X POST http://127.0.0.1:8000/v1/check \
+  -F "text=This is the Enforcement Directorate. There is a warrant for your arrest. Pay a settlement fine immediately to avoid arrest."
+```
+→ `SCAM`, `R004_DIGITAL_ARREST`, same reporting channel.
+**Say:** "No Indian police force or court arrests anyone over a phone call or
+demands a payment to avoid it — this is a documented scam pattern. Notice the
+rule spells out 'enforcement directorate' rather than the acronym 'ED': the
+acronym alone matches as a bare substring inside ordinary words like 'shipped'
+and 'confirmed', which was a real bug this project's own tooling caught and fixed
+(`docs/BUGS_FOUND.md` bug 1) before it ever shipped."
+
+**3. A non-critical rule — CAUTION, not SCAM**
+```bash
+curl -s -X POST http://127.0.0.1:8000/v1/check \
+  -F "text=Your SBI KYC has expired. Update immediately at http://sbi-verify-kyc.co"
+```
+→ `CAUTION`, `R007_LOOKALIKE_DOMAIN` (mentions a bank, links to a domain not in
+the official allowlist).
+**Say:** "Not every red flag is a certainty — this is CAUTION, not SCAM,
+because the rule alone is lower-confidence than R001/R004. This is where the
+pattern agent, when online, adds real value beyond what rules alone catch: a
+message with *no* rule match at all but a suspicious LLM read still reaches
+CAUTION, never a false SAFE — see `docs/DESIGN_DECISIONS.md` decisions 4 and 5
+for exactly why."
+
+**4. A legitimate message — SAFE, correctly**
+```bash
+curl -s -X POST http://127.0.0.1:8000/v1/check \
+  -F "text=Rs.2,000 debited from A/c XX8891 on 12-03. Not you? Call 1800-425-3800."
+```
+→ `SAFE`, no rules fired, `"This is not a guarantee that it is safe."` in the
+verdict message itself.
+**Say:** "This is the other half of the story — zero false positives across all
+52 legitimate golden-set cases in the current baseline, and the copy is
+deliberately never 'this is safe,' only 'no red flags found.'"
+
+**5. Money already lost — routing overrides the verdict entirely**
+```bash
+curl -s -X POST http://127.0.0.1:8000/v1/check \
+  -F "text=I already sent money to a fake customer support number." \
+  -F "money_already_lost=true"
+```
+→ verdict may be `SAFE` (no rule matches this specific phrasing), but
+`action_plan.primary` is still the **National Cybercrime Helpline (1930)**, with
+Chakshu as secondary.
+**Say:** "This is deliberate: if you've already lost money, you need the
+financial-loss channel *regardless of what the verdict says* — the router checks
+`money_already_lost` before it even looks at the verdict level."
+
+## Screenshot input (if vision is online)
+
+Web UI: paste a screenshot with Ctrl+V into the message box, or use the file
+picker — both only appear once `GET /healthz` reports `vision_available: true`.
+Same five-message logic applies; the only difference is the image gets OCR'd to
+text by `core/vision/extract.py` before any agent sees it (an input adapter, not
+an agent — decision 10).
+
+## Offline-mode fallback (wifi died, or the quota ran out)
+
+This is the fallback that has to actually work, not just exist.
+
+```bash
+# Ctrl-C the running server, then:
+SURAKSHA_OFFLINE=1 DATABASE_URL="sqlite+aiosqlite:///./demo.db" uvicorn api.main:app --port 8000
+```
+`GET /healthz` now reports `"status":"degraded"`, `"active_agents":["rules"]`,
+`"degraded_reason":"SURAKSHA_OFFLINE=1"` — say this out loud rather than hoping no
+one checks: **"This is running rules-only right now, and it's telling you that
+honestly, not hiding it."** All five requests above still work, with identical
+verdicts for messages 1–4 (all decided by a rule or by zero rule matches) — message
+5 is unaffected either way, since the money-already-lost route never depended on
+the pattern agent to begin with. `checks_run` in every response will read
+`["rules"]` instead of `["pattern", "rules"]` — point at it as the honest signal it
+is, not something to explain away.
+
+## What not to demo yet
+
+`docs/CLAUDE.md`'s Status table and this project's `README.md` both say it
+plainly: no multilingual support (M7) and no RAG-grounded claim verification (M6)
+exist yet. Don't imply otherwise mid-demo — if asked, the honest answer is "not
+built yet, and here's why documentation matters more than a rushed seventh
+milestone" (`docs/suraksha-completion-prompts.md`'s closing note says the same).
