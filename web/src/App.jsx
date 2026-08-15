@@ -71,6 +71,14 @@ function Channel({ channel, heading }) {
 
 const ACCEPTED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
+// Generous headroom above the backend's own worst case: vision extraction's
+// timeout is 4s (core/vision/extract.py::_VISION_TIMEOUT_SECONDS) plus the
+// graph's per-agent timeout is 5s (core/orchestrator/graph.py::_AGENT_TIMEOUT_SECONDS)
+// -- ~9s worst case server-side for an image check, text-only is faster. 25s
+// leaves real margin for network latency without leaving a hung request
+// spinning indefinitely.
+const REQUEST_TIMEOUT_MS = 25000;
+
 function ImagePicker({ imageFile, onPick, onClear, fileInputRef }) {
   // Object URLs are created exactly once per file (not on every render, which
   // would leak a blob URL each time the parent re-renders -- e.g. every
@@ -165,23 +173,49 @@ export default function App() {
     if (!text.trim() && !imageFile) return;
     setStatus("loading");
     setError(null);
+
+    // No client-side timeout before this meant a hung backend (dead network,
+    // a live LLM call stuck past its own server-side timeout) left the button
+    // stuck on "Checking..." forever, with no way for the user to tell a slow
+    // check apart from a broken one.
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
     try {
       const formData = new FormData();
       if (text.trim()) formData.append("text", text);
       formData.append("money_already_lost", moneyLost ? "true" : "false");
       if (imageFile) formData.append("image", imageFile);
 
-      const response = await fetch("/v1/check", { method: "POST", body: formData });
+      const response = await fetch("/v1/check", { method: "POST", body: formData, signal: controller.signal });
       if (!response.ok) {
+        // The backend's own 4xx responses always carry a plain-language
+        // "detail" (missing input, oversized image, wrong image type, vision
+        // unavailable) -- shown verbatim. A response with no parseable JSON
+        // body at all (a dev-proxy 500 page, an unrelated reverse proxy
+        // erroring, anything that isn't this API) falls back to one message
+        // instead of a bare status code, which tells the user nothing about
+        // what to actually do next.
         const body = await response.json().catch(() => null);
-        throw new Error(body?.detail || `Request failed (${response.status})`);
+        throw new Error(body?.detail || "Something went wrong checking this message. Please try again in a moment.");
       }
       const data = await response.json();
       setResult(data);
       setStatus("done");
     } catch (err) {
-      setError(err.message || "Something went wrong. Please try again.");
+      if (err.name === "AbortError") {
+        setError("This is taking longer than expected. Check your connection and try again.");
+      } else if (err instanceof TypeError) {
+        // fetch() throws a bare TypeError ("Failed to fetch") for any
+        // network-level failure -- server down, DNS failure, no connection --
+        // with no detail a user could act on, so it's never shown directly.
+        setError("Can't reach the server right now. Check your connection and try again in a moment.");
+      } else {
+        setError(err.message || "Something went wrong. Please try again.");
+      }
       setStatus("error");
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 
