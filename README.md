@@ -118,17 +118,22 @@ The compose file pulls `pgvector/pgvector:pg16` specifically (not plain
 `postgres`) — pgvector is unused until M6's `corpus_chunks` table exists, but the
 image is adopted now so switching later never means a data migration.
 
-**Not verified end-to-end here** — Docker Desktop's daemon has not come up in the
-sandbox this was written in across multiple attempts and a long wait each time
-(`docker info` hangs indefinitely rather than erroring cleanly, so this isn't a
-quick retry-and-see situation). What *was* checked: `docker compose config`
-(client-side YAML validation, no daemon needed) parses the file cleanly and
-confirms the exact service/port/credential shape documented above; the
-connection string matches `docker-compose.yml`'s `POSTGRES_USER`/
-`POSTGRES_PASSWORD`/`POSTGRES_DB` exactly; and `alembic upgrade head` is the
-same migration the SQLite path's tables are equivalent to via `init_models()`.
-No container has actually been started and connected to. Worth an actual run
-before relying on it for a demo.
+Verified end-to-end once Docker's daemon actually came up (it had not, across
+many earlier attempts in the sandbox this was first written in — `docker info`
+hung indefinitely rather than erroring cleanly, so this took persistence, not
+just a retry): `docker compose up -d`, `alembic upgrade head`, and `uvicorn`
+all exactly as documented above, against the real container. Confirmed the
+`reasons`/`evidence` columns resolve to genuine `jsonb` on Postgres (not the
+plain `JSON` SQLite falls back to — `core/memory/models.py::JSONType`'s
+`.with_variant(JSONB(), "postgresql")` doing its job), and that a `SCAM`
+verdict for a UPI-PIN message actually persisted — queried the `cases` and
+`rules_fired` rows back out of Postgres directly, not just trusted a 200
+response. One environment-specific wrinkle, not a project bug: this machine
+already had an unrelated project's Postgres container bound to host port
+5432, so verification used a temporary, uncommitted port override
+(`docker-compose.override.yml`, `5433:5432`) rather than touching that
+container — `docker-compose.yml` itself is unchanged and correct for a real
+fresh clone with no such conflict.
 
 Either path also works with `python -m suraksha check "<message>"` directly, with
 no server running at all.
