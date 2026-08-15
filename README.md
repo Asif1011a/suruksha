@@ -118,13 +118,17 @@ The compose file pulls `pgvector/pgvector:pg16` specifically (not plain
 `postgres`) — pgvector is unused until M6's `corpus_chunks` table exists, but the
 image is adopted now so switching later never means a data migration.
 
-**Not verified end-to-end here** — Docker Desktop's daemon didn't come up in the
-sandbox this was written in (`docker info` hung indefinitely rather than erroring
-cleanly), so this path is checked structurally only: the connection string above
-matches `docker-compose.yml`'s `POSTGRES_USER`/`POSTGRES_PASSWORD`/`POSTGRES_DB`
-exactly, and `alembic upgrade head` is the same command the SQLite path's tables
-are equivalent to via `init_models()`. Worth an actual run before relying on it for
-a demo.
+**Not verified end-to-end here** — Docker Desktop's daemon has not come up in the
+sandbox this was written in across multiple attempts and a long wait each time
+(`docker info` hangs indefinitely rather than erroring cleanly, so this isn't a
+quick retry-and-see situation). What *was* checked: `docker compose config`
+(client-side YAML validation, no daemon needed) parses the file cleanly and
+confirms the exact service/port/credential shape documented above; the
+connection string matches `docker-compose.yml`'s `POSTGRES_USER`/
+`POSTGRES_PASSWORD`/`POSTGRES_DB` exactly; and `alembic upgrade head` is the
+same migration the SQLite path's tables are equivalent to via `init_models()`.
+No container has actually been started and connected to. Worth an actual run
+before relying on it for a demo.
 
 Either path also works with `python -m suraksha check "<message>"` directly, with
 no server running at all.
@@ -244,6 +248,4 @@ Stated plainly, not buried:
 
 ## License
 
-Not yet added — planned for the demo-readiness pass
-(`docs/suraksha-completion-prompts.md`'s Phase 4), MIT being the likely choice for
-a portfolio project.
+[MIT](LICENSE).
