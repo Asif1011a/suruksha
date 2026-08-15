@@ -135,9 +135,10 @@ Copy [`.env.example`](.env.example) to `.env` and fill in `MODEL_API_KEY` (Gemin
 to bring the pattern agent and vision extraction online — both stay honestly
 unavailable, not silently degraded, without it (`SURAKSHA_OFFLINE=1` forces the
 same rules-only mode even with a key present). `.env` is loaded once, at import
-time, by `core/config.py`; see `DESIGN_DECISIONS.md` decision 9 and
-`BUGS_FOUND.md` bug 8 for why this matters and where the pattern currently
-doesn't yet reach.
+time, by `core/config.py`, imported first by every entry point
+(`api/main.py`, `migrations/env.py`, `evals/run_evals.py`, `suraksha/cli.py`) —
+see `DESIGN_DECISIONS.md` decision 9 and `BUGS_FOUND.md` bug 8 for why getting
+this list complete took two separate passes.
 
 ## Tests
 

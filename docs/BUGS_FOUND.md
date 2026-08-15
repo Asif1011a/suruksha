@@ -164,27 +164,43 @@ runtime under pytest's own path injection, but mypy could never see that resolut
 
 ---
 
-### 8. `evals/run_evals.py` never loaded `.env` — the second entry point to silently skip it
+### 8. `evals/run_evals.py` never loaded `.env` — a third (then fourth) entry point silently skipping it
 
 **Symptom:** even after `a7afd0d` fixed `api/main.py` and `migrations/env.py` to
-load `.env` at startup, `python evals/run_evals.py --live` still reads
+load `.env` at startup, `python evals/run_evals.py --live` still read
 `MODEL_API_KEY`/`MODEL_NAME` from the raw process environment, not `.env`. A
-correctly-configured `.env` appears to work everywhere *except* the eval harness,
-which either fails outright (`--live requires MODEL_API_KEY to be set`) or, if the
-shell happens to have a stale value exported some other way, silently uses that
-instead — with no indication anything is wrong.
+correctly-configured `.env` appeared to work everywhere *except* the eval harness,
+which either failed outright (`--live requires MODEL_API_KEY to be set`) or, if the
+shell happened to have a stale value exported some other way, silently used that
+instead — with no indication anything was wrong.
 
 **Root cause:** `core/config.py` (the single `load_dotenv()` call site,
-deliberately built as *one* module both entry points import rather than duplicating
-the call) was wired into exactly the two entry points known to need it at the time
-it was built — `api/main.py` and `migrations/env.py`. `evals/run_evals.py` is a
-third, independent entry point (a standalone script neither of the other two
+deliberately built as *one* module every entry point imports rather than
+duplicating the call) was wired into exactly the two entry points known to need it
+at the time it was built — `api/main.py` and `migrations/env.py`. `evals/run_evals.py`
+is a third, independent entry point (a standalone script neither of the other two
 imports) that was never added to that list, so the "single config module" pattern
 had a real, unnoticed gap in its own coverage from the moment it was introduced.
 
 **How found:** noticed while re-reading `evals/run_evals.py`'s environment-variable
-handling line by line during this documentation pass — every `os.environ.get(...)`
-call in the file has no accompanying `from core import config` import anywhere,
-unlike `api/main.py` and `migrations/env.py`. **Not yet fixed** — Phase 3 is a
-documentation-only pass; this is flagged here as a currently real, active gap rather
-than something already resolved.
+handling line by line during a documentation pass — every `os.environ.get(...)`
+call in the file had no accompanying `from core import config` import anywhere,
+unlike `api/main.py` and `migrations/env.py`.
+
+**Fixed:** `evals/run_evals.py` now imports `core.config` as its first local import,
+matching the other two. Writing the fix surfaced a **fourth** entry point with the
+identical gap that hadn't been noticed yet: `suraksha/cli.py` (the
+`python -m suraksha check` command) also read `MODEL_API_KEY` indirectly, via
+`domains/suraksha/register.py::build_suraksha_graph()`, with no `core.config`
+import anywhere in its own call chain — fixed the same way, found only because
+writing `tests/test_env_loading.py` (below) forced enumerating every real entry
+point by hand rather than fixing the one already known about and stopping there.
+
+`tests/test_env_loading.py::test_entry_point_loads_dotenv` now parametrizes over a
+hand-maintained list of all four entry points (`api/main.py`, `migrations/env.py`,
+`evals/run_evals.py`, `suraksha/cli.py`) and AST-checks each one imports
+`core.config`, so a fifth one introduced later fails CI immediately instead of
+silently repeating this exact bug a third time. "Entry point" isn't something
+derivable from a file's own AST the way `core/`'s domain boundary is (decision 8)
+— the list is maintained by hand, with a comment saying so, rather than pretending
+it can be discovered automatically.

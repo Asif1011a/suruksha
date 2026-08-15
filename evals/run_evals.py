@@ -57,6 +57,9 @@ from typing import Any
 # root on sys.path the way `python -m suraksha` or pytest's pythonpath do.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from core import (
+    config as _dotenv,  # noqa: F401 -- loads .env before anything below reads os.environ
+)
 from core.agents.base import Agent
 from core.evals.harness import (
     load_golden_cases,

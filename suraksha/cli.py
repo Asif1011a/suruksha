@@ -9,6 +9,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 
+from core import (
+    config as _dotenv,  # noqa: F401 -- loads .env before anything below reads os.environ
+)
 from domains.suraksha.register import build_suraksha_graph
 
 
