@@ -29,6 +29,7 @@ ENTRY_POINTS = [
     _ROOT / "migrations" / "env.py",
     _ROOT / "evals" / "run_evals.py",
     _ROOT / "suraksha" / "cli.py",
+    _ROOT / "scripts" / "warm_demo_cache.py",
 ]
 
 

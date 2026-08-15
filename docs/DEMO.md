@@ -35,6 +35,15 @@ failure once already (`docs/BUGS_FOUND.md` bug 5). Leave `MODEL_NAME` unset to u
 the current floating-alias default, or confirm `GET /healthz` says `"status":"ok"`
 a few minutes beforehand.
 
+If running online, warm the cache right after confirming `/healthz` is `"ok"`,
+against this exact server process, and don't restart it before the demo:
+```bash
+python scripts/warm_demo_cache.py
+```
+This runs the five messages below live, once, so resubmitting them during the
+actual demo (or a rehearsal of it) costs zero further live model calls — see
+the script's own docstring for exactly why a server restart undoes this.
+
 ## The message sequence
 
 Five requests, each demonstrating something the previous one didn't. Verified
