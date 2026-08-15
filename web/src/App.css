@@ -1,3 +1,18 @@
+/* Dark is the default and the only theme this shipped with until this pass --
+   :root's values here are the dark palette. Light mode below overrides every
+   variable, not just a couple, so nothing silently falls back to a dark value
+   on a light background. Every pairing in both palettes is verified against
+   WCAG AA (>=4.5:1 for text, >=3:1 for the border/non-text case) by hand --
+   see docs/DESIGN_DECISIONS.md and this file's git history for the exact
+   contrast ratios computed for each color.
+
+   --accent is text/link/focus-ring color only. The submit button has its own
+   --button-bg/--button-text pair rather than reusing --accent as a
+   background: a color dark-mode-bright-enough to read well as light-mode
+   link text is too dark for --accent's old fixed dark button-text color to
+   stay readable on top of it (3.0:1 measured, below the 4.5:1 minimum) --
+   two visually-similar-but-distinct jobs need two variables, not one shared
+   compromise. */
 :root {
   color-scheme: dark;
   --bg: #0b1220;
@@ -6,10 +21,31 @@
   --card-bg: #131c2e;
   --border: #2c3a54;
   --accent: #5b8cff;
+  --button-bg: #5b8cff;
+  --button-text: #05070d;
   --scam: #ff6b6b;
   --caution: #ffb020;
   --safe: #3ddc97;
+  --error-bg: #3a1620;
   font-size: 18px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f7f8fb;
+    --fg: #12161f;
+    --muted: #48505f;
+    --card-bg: #ffffff;
+    --border: #7c869c;
+    --accent: #2952c9;
+    --button-bg: #2952c9;
+    --button-text: #ffffff;
+    --scam: #c62828;
+    --caution: #a35a00;
+    --error-bg: #fdecec;
+    --safe: #0f7a54;
+  }
 }
 
 * {
@@ -20,6 +56,13 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
+  /* Inherited, so it also covers the long unbroken report-channel URLs
+     (e.g. https://sancharsaathi.gov.in/sfc) -- without it, a long URL with no
+     natural break point forces its container (and the whole page) wider than
+     the viewport at a large user font-size, on a narrow screen. Confirmed by
+     hand: 375px viewport + 32px root font-size overflowed to 564px before
+     this, entirely from that one unwrapped link. */
+  overflow-wrap: break-word;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   line-height: 1.5;
 }
@@ -166,8 +209,8 @@ button[type="submit"] {
   padding: 0.9rem 1.5rem;
   border-radius: 8px;
   border: none;
-  background: var(--accent);
-  color: #05070d;
+  background: var(--button-bg);
+  color: var(--button-text);
   cursor: pointer;
 }
 
@@ -177,7 +220,7 @@ button[type="submit"]:disabled {
 }
 
 .error-banner {
-  background: #3a1620;
+  background: var(--error-bg);
   border: 2px solid var(--scam);
   padding: 1rem;
   border-radius: 8px;
@@ -191,9 +234,15 @@ button[type="submit"]:disabled {
   padding: 1.5rem;
   background: var(--card-bg);
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 0.25rem 1rem;
   align-items: center;
+  /* minmax(0, 1fr), not plain 1fr: a grid track's default min size is auto
+     (its content's intrinsic minimum width), which ignores overflow-wrap and
+     keeps the track from ever shrinking below its longest unbroken run of
+     text -- confirmed by hand, this card alone forced the whole page to
+     530px wide in a 375px viewport at a large user font-size. minmax(0, 1fr)
+     overrides that floor back to 0 so wrapping can actually happen. */
 }
 
 .verdict-symbol {
