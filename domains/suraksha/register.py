@@ -133,8 +133,8 @@ async def build_suraksha_graph() -> SurakshaGraph:
         degraded_reason = _no_key_reason()
     else:
         degraded_reason = None
-        provider = os.environ.get("MODEL_PROVIDER", _DEFAULT_PROVIDER)
-        model_name = os.environ.get("MODEL_NAME", DEFAULT_MODEL_NAME)
+        provider = os.environ.get("MODEL_PROVIDER") or _DEFAULT_PROVIDER
+        model_name = os.environ.get("MODEL_NAME") or DEFAULT_MODEL_NAME
         api_key = os.environ.get("MODEL_API_KEY", "")
         available, reason = await check_model_availability(provider, model_name, api_key)
         if not available:

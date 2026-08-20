@@ -75,7 +75,15 @@ async def _call_gemini(model_name: str, api_key: str, system_prompt: str, text: 
 
 
 async def _default_model_caller(system_prompt: str, text: str) -> str:
-    provider = os.environ.get("MODEL_PROVIDER", _DEFAULT_PROVIDER)
+    # `or default`, not `.get(key, default)`: .env.example ships MODEL_NAME as
+    # a present-but-blank line ("leave unset to use the floating-alias
+    # default"). load_dotenv() sets os.environ["MODEL_NAME"] = "" for that
+    # line -- present, not absent -- so .get(key, default) returns "" and the
+    # default never kicks in. Found by actually following .env.example's own
+    # instructions against a fresh clone: the model name reached the Gemini
+    # API as an empty string ("ValueError: model is required"), not the
+    # intended default.
+    provider = os.environ.get("MODEL_PROVIDER") or _DEFAULT_PROVIDER
     if provider != "gemini":
         raise ValueError(f"unsupported MODEL_PROVIDER: {provider!r}")
 
@@ -83,7 +91,7 @@ async def _default_model_caller(system_prompt: str, text: str) -> str:
     if not api_key:
         raise RuntimeError("MODEL_API_KEY is not set")
 
-    model_name = os.environ.get("MODEL_NAME", DEFAULT_MODEL_NAME)
+    model_name = os.environ.get("MODEL_NAME") or DEFAULT_MODEL_NAME
     return await _call_gemini(model_name, api_key, system_prompt, text)
 
 
@@ -117,8 +125,8 @@ class PatternAgent(Agent):
         self._cache_size = cache_size
         self._cache: OrderedDict[str, AgentFinding] = OrderedDict()
         self._evidence_source = (
-            f"llm:{os.environ.get('MODEL_PROVIDER', _DEFAULT_PROVIDER)}/"
-            f"{os.environ.get('MODEL_NAME', DEFAULT_MODEL_NAME)}"
+            f"llm:{os.environ.get('MODEL_PROVIDER') or _DEFAULT_PROVIDER}/"
+            f"{os.environ.get('MODEL_NAME') or DEFAULT_MODEL_NAME}"
         )
 
     def _cache_get(self, key: str) -> AgentFinding | None:

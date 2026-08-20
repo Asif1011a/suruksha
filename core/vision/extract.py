@@ -104,7 +104,7 @@ async def _call_gemini_vision(model_name: str, api_key: str, system_prompt: str,
 async def _default_vision_caller(system_prompt: str, image_bytes: bytes, mime_type: str) -> str:
     import os
 
-    provider = os.environ.get("MODEL_PROVIDER", _DEFAULT_PROVIDER)
+    provider = os.environ.get("MODEL_PROVIDER") or _DEFAULT_PROVIDER
     if provider != "gemini":
         raise ValueError(f"unsupported MODEL_PROVIDER: {provider!r}")
 
@@ -112,7 +112,7 @@ async def _default_vision_caller(system_prompt: str, image_bytes: bytes, mime_ty
     if not api_key:
         raise RuntimeError("MODEL_API_KEY is not set")
 
-    model_name = os.environ.get("MODEL_NAME", _DEFAULT_MODEL_NAME)
+    model_name = os.environ.get("MODEL_NAME") or _DEFAULT_MODEL_NAME
     return await _call_gemini_vision(model_name, api_key, system_prompt, image_bytes, mime_type)
 
 
