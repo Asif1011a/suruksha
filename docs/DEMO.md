@@ -14,35 +14,50 @@ it, or use the web UI. That's the difference between a 35-second demo and a
 
 ## Setup (before the audience is watching)
 
-```bash
-pip install -e ".[dev]"
-DATABASE_URL="sqlite+aiosqlite:///./demo.db" uvicorn api.main:app --port 8000
-```
+1. Install dependencies:
+   ```bash
+   pip install -e ".[dev]"
+   ```
 
-Confirm it's healthy in a second terminal:
-```bash
-curl -s http://127.0.0.1:8000/healthz
-```
-With `MODEL_API_KEY` unset (or `SURAKSHA_OFFLINE=1`), expect
-`{"status":"degraded","active_agents":["rules"],"vision_available":false,"degraded_reason":"MODEL_API_KEY not set"}`
-— that's correct and expected for the offline fallback below, not something to fix
-before demoing it. With a valid key and a reachable `MODEL_NAME`, expect
-`{"status":"ok","active_agents":["rules","pattern"],"vision_available":true,"degraded_reason":null}`.
+2. Start **the exact server process that will be used for the demo** — not a
+   placeholder you'll restart later; step 5 depends on this being the one:
+   ```bash
+   DATABASE_URL="sqlite+aiosqlite:///./demo.db" uvicorn api.main:app --port 8000
+   ```
 
-If running online: **check `.env`'s `MODEL_NAME` isn't pinned to a retired
-snapshot before the demo, not during it** — this project has hit that exact
-failure once already (`docs/BUGS_FOUND.md` bug 5). Leave `MODEL_NAME` unset to use
-the current floating-alias default, or confirm `GET /healthz` says `"status":"ok"`
-a few minutes beforehand.
+3. Confirm it's healthy, in a second terminal:
+   ```bash
+   curl -s http://127.0.0.1:8000/healthz
+   ```
+   With `MODEL_API_KEY` unset (or `SURAKSHA_OFFLINE=1`), expect
+   `{"status":"degraded","active_agents":["rules"],"vision_available":false,"degraded_reason":"MODEL_API_KEY not set"}`
+   — that's correct and expected for the offline fallback below, not something to
+   fix before demoing it. With a valid key and a reachable `MODEL_NAME`, expect
+   `{"status":"ok","active_agents":["rules","pattern"],"vision_available":true,"degraded_reason":null}`.
 
-If running online, warm the cache right after confirming `/healthz` is `"ok"`,
-against this exact server process, and don't restart it before the demo:
-```bash
-python scripts/warm_demo_cache.py
-```
-This runs the five messages below live, once, so resubmitting them during the
-actual demo (or a rehearsal of it) costs zero further live model calls — see
-the script's own docstring for exactly why a server restart undoes this.
+4. If running online: **check `.env`'s `MODEL_NAME` isn't pinned to a retired
+   snapshot before the demo, not during it** — this project has hit that exact
+   failure once already (`docs/BUGS_FOUND.md` bug 5). Leave `MODEL_NAME` unset to
+   use the current floating-alias default, or confirm step 3's `/healthz` said
+   `"status":"ok"`.
+
+5. **If running online, warm the cache now, against this exact server process —
+   and do not restart `uvicorn` after this step, for any reason, before the demo:**
+   ```bash
+   python scripts/warm_demo_cache.py
+   ```
+   What actually makes the live demo cost zero model calls is `PatternAgent`'s own
+   **in-process** LRU cache (`domains/suraksha/agents/pattern_agent.py`), which
+   this script fills by hitting `/v1/check` for the five messages below, live,
+   once. That cache lives only in this server process's memory — it is **not**
+   backed by the on-disk `evals/results/.live_cache.json` (a separate, secondary
+   cache that only `evals/run_evals.py` reads) and it does **not survive a
+   `uvicorn` restart**. There is no way around that; a process-memory cache
+   can't persist past the process. If this server gets restarted after this step
+   for *any* reason — switching `DATABASE_URL`, fixing a typo, anything — this
+   step must run again before the audience arrives, or the "five messages, zero
+   live calls" guarantee is gone and the first live run of the demo will spend
+   real quota.
 
 ## The message sequence
 
