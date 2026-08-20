@@ -204,3 +204,33 @@ silently repeating this exact bug a third time. "Entry point" isn't something
 derivable from a file's own AST the way `core/`'s domain boundary is (decision 8)
 — the list is maintained by hand, with a comment saying so, rather than pretending
 it can be discovered automatically.
+
+---
+
+### 9. A present-but-blank `MODEL_NAME`/`MODEL_PROVIDER` reaching the Gemini API as `""`
+
+**Symptom:** following `.env.example`'s own documented instructions literally — copy
+it to `.env`, leave `MODEL_NAME` blank to "use the code default" — produced a live
+`degraded_reason: "model '' is not available: ValueError: model is required."` at
+`/healthz`, instead of the intended `gemini-flash-latest` default. Every check
+degraded to rules-only, silently contradicting what the comment in `.env.example`
+promised would happen.
+
+**Root cause:** every read of `MODEL_NAME`/`MODEL_PROVIDER` used
+`os.environ.get(key, default)`. `python-dotenv`'s `load_dotenv()` sets
+`os.environ[key] = ""` for a line like `MODEL_NAME=` with nothing after the `=` —
+present in the environment, just empty — which is a different state from the key
+being absent entirely. `.get(key, default)` only substitutes `default` when the key
+is missing outright; a present-but-empty string is returned as-is, so the empty
+string silently overrode the documented default at all four call sites across
+`domains/suraksha/agents/pattern_agent.py`, `domains/suraksha/register.py`, and
+`core/vision/extract.py`.
+
+**How found:** cloning the repo into a fresh directory and setting it up using only
+`README.md` and `.env.example`, with no other project knowledge — the standard
+"leave it blank" path anyone would take on a first setup ran straight into this.
+
+**Fixed in `83cf67c`:** every affected read switched from `os.environ.get(key,
+default)` to `os.environ.get(key) or default`, which falls back on blank as well as
+on absent. Verified the fix resolves `/healthz` to `"status":"ok"` against both a
+fresh SQLite-backed and a fresh Postgres-backed setup.

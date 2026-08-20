@@ -85,6 +85,11 @@ model are never presented the same way. Every `/v1/check` response carries
 
 ## Setup from a fresh clone
 
+Want the pattern agent (LLM classification) and vision (screenshot input) online
+from the start, not just the rules-only path? Configure [`.env`](#env) *before*
+starting `uvicorn` below — a running server only reads it once, at startup, and
+does not pick up changes without a restart (see the `.env` section for why).
+
 ### SQLite (fastest — no Docker)
 
 Verified end-to-end against this exact repo state, not just written from memory
@@ -143,17 +148,49 @@ no server running at all.
 Copy [`.env.example`](.env.example) to `.env` and fill in `MODEL_API_KEY` (Gemini)
 to bring the pattern agent and vision extraction online — both stay honestly
 unavailable, not silently degraded, without it (`SURAKSHA_OFFLINE=1` forces the
-same rules-only mode even with a key present). `.env` is loaded once, at import
-time, by `core/config.py`, imported first by every entry point
-(`api/main.py`, `migrations/env.py`, `evals/run_evals.py`, `suraksha/cli.py`) —
-see `DESIGN_DECISIONS.md` decision 9 and `BUGS_FOUND.md` bug 8 for why getting
-this list complete took two separate passes.
+same rules-only mode even with a key present). Get a free Gemini API key at
+[aistudio.google.com/apikey](https://aistudio.google.com/apikey); leave
+`MODEL_NAME` blank in `.env` to use the code default (`gemini-flash-latest`, a
+floating alias — see `docs/CLAUDE.md`).
+
+`.env` is loaded once, at import time, by `core/config.py`, imported first by
+every entry point (`api/main.py`, `migrations/env.py`, `evals/run_evals.py`,
+`suraksha/cli.py`) — see `DESIGN_DECISIONS.md` decision 9 and `BUGS_FOUND.md` bug
+8 for why getting this list complete took two separate passes. **Create or edit
+`.env` before starting `uvicorn`, not after** — a server that's already running
+never re-reads it; if you started the server first, stop it (Ctrl-C) and restart.
+
+### Web UI (optional)
+
+A React frontend lives in [`web/`](web) and talks to the API you started above —
+it needs a backend already running on port 8000 (`web/vite.config.js`'s dev-server
+proxy forwards `/v1` and `/healthz` there, hardcoded) before you start it:
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+Open the URL it prints (`http://localhost:5173`). Verified end-to-end against a
+fresh clone: submitted a legitimate-looking bank SMS through the form, confirmed
+`POST /v1/check` came back `200 OK` through the Vite proxy, and the page rendered
+the correct `SAFE` verdict with its "no red flags found" copy — not just that the
+page loads.
+
+`npm run build && npm run preview` (port 4173 by default) exercises the same
+proxy against the production bundle instead of the dev server — useful for
+confirming a production build actually works, not just that it compiles; see
+the comment on `proxy` in `web/vite.config.js` for why `preview.proxy` needed
+its own config separate from `server.proxy` for this to work at all.
 
 ## Tests
 
 ```bash
 pytest                      # unit + integration, no network, ~20s
-pytest -m live               # needs MODEL_API_KEY: hits the real model API
+pytest -m live               # needs MODEL_API_KEY: hits the real model API,
+                              # consuming live quota -- see Evals below for
+                              # the free-tier limits this can run into
 ruff check .
 mypy .
 ```
