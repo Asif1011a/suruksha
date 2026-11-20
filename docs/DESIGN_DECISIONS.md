@@ -1,6 +1,6 @@
 # Design decisions
 
-Fourteen decisions that shaped this system, each with what was chosen, what the
+Nineteen decisions that shaped this system, each with what was chosen, what the
 alternatives were, and why the alternative was rejected. Every reference below is to
 real code, a real commit, or a real number produced by running this repo — nothing
 here is a general principle stated in the abstract.
@@ -424,3 +424,130 @@ re-running `python evals/run_evals.py` and diffing the output table against the 
 committed in `README.md`: byte-identical. Its real effect is only measurable against
 `--live` runs or manual testing, the same limitation decision 12 already documents for
 this system's actual accuracy numbers.
+
+---
+
+## 15. "Not applicable" is not a failure: the RAG agent must not turn every ordinary message into CAUTION
+
+**Chosen:** `core/agents/base.py::NOT_APPLICABLE_PREFIX` (`"not_applicable:"`). A
+finding with `signal="unknown"` and an error starting with that prefix means "my
+job does not apply to this input" — nothing in the corpus is relevant, the model
+said the excerpts don't address the message, or the message was empty. The
+aggregator's CAUTION floor (`is_failed`), the "couldn't fully check" message, the
+eval abstention count and `checks_run` all ignore it. Real failures (timeout, API
+error, malformed output) keep a plain error and keep every one of those
+consequences.
+
+**The trap this avoids:** the completion plan said the verification agent should
+"return `signal="unknown"` with a distinct error" when nothing clears the
+relevance floor. Taken literally with decision 4 (any `unknown` floors at
+`CAUTION`), that means every message about something the corpus doesn't cover —
+which, with a small corpus, is most legitimate messages — would be reported as
+CAUTION, and every legit-category eval case would be a false positive. The plan
+was right that an ungrounded answer is worse than none, and wrong about how "none"
+must be encoded.
+
+**Alternative rejected:** not registering the agent per request. Whether the corpus
+is relevant is a property of the message, known only after retrieval, so it can't
+be decided at registration time (decision 9's startup split covers "no corpus at
+all", which does keep the agent unregistered).
+
+Consequences worth knowing: the graph's per-agent timeout moved 5.0s → 8.0s because
+the agent makes two sequential network calls (embed, then generate) inside its own
+6.5s budget; the pattern agent's inner 4.0s is unchanged and the nesting rule (inner
+< outer, so the agent's own error surfaces) is pinned by a test.
+
+---
+
+## 16. Citations keep the field name `url`, validated against a second allowlist
+
+**Chosen:** the verification agent's sources reach the response as
+`citations: [{source, url}]`. The output validator's invariant is "no unvalidated
+URL reaches a user", not "check fields called `url`", so it gained a second
+allowlist: the set of URLs actually present in `corpus_chunks`, applied only to
+URLs under `citations` and **failing closed** (a citation with a URL and no corpus
+allowlist supplied is rejected; a corpus URL can never pass as a reporting channel,
+and a reporting-channel URL is not a valid citation). Ingest vets each document's
+header URL (https only, a real host, no credentials, no whitespace).
+
+**Alternative rejected:** renaming the field (`link`) so the existing validator
+ignores it. That would have let corpus URLs reach users with no validation at all —
+dodging a guardrail instead of extending it. It was proposed in the first draft of
+the plan and caught in review.
+
+**What this does and doesn't guarantee:** provenance — a cited URL is one that was
+ingested, not invented by a model or smuggled in by an injected message. It does not
+guarantee the document's author chose an honest link: whoever populates the corpus
+is the trust root (`domains/suraksha/corpus/README.md` says so).
+
+---
+
+## 17. Streaming: show an early verdict only when it cannot be contradicted
+
+**Chosen:** `POST /v1/check/stream` emits NDJSON events while the graph runs. A
+`provisional` result is sent **only** when a critical rule fired (a rules-only graph
+runs first, in milliseconds): decision 3 makes that `SCAM` unsoftenable by any
+model, so the final result can never contradict it. A non-critical rules result is
+never shown early.
+
+**Why:** the rules agent returns in tens of milliseconds while a model call can take
+seconds (and the graph allows up to 8s per agent). Seconds of blank waiting, for
+someone who may be panicking, is a worse failure than a slightly less polished
+answer. But showing "SAFE" early and flipping to "CAUTION" a few seconds later is
+worse than waiting, so the early slot is reserved for the one verdict that is
+provably final; everything else gets per-check progress ("rule-based detection:
+done; AI pattern analysis: checking...") written out in words, not just colour.
+
+**Alternative rejected:** streaming every provisional verdict and refining. Rejected
+for the reason above. The plain `/v1/check` is unchanged for the CLI, evals and
+scripts.
+
+---
+
+## 18. Language detection that says "mixed" when unsure, and an override that only adds
+
+**Chosen:** `core/language/detect.py` — native Tamil/Devanagari by letter share,
+romanised Tanglish/Hinglish only by a small vocabulary of marker words, and
+`mixed` whenever it can't tell. `mixed` means "try every rule variant, answer in
+English". The user can override the **output** language (`lang` = `en`/`ta`/`hi`).
+
+**The bug that shaped it:** the first version let the override also pick which rule
+variants ran. Driving the UI, a Hindi PIN-harvesting scam with "Tamil" selected came
+back `SAFE`: a wrong choice silently removed detection. The rules agent now
+evaluates under the chosen language **and** the detected one and merges what fires,
+so an override can only add coverage (`docs/BUGS_FOUND.md` bug 12).
+
+**Alternatives rejected:** a statistical language-ID model (a new dependency and a
+confident-but-wrong failure mode, for a question that only selects rule variants); a
+larger romanised lexicon tuned until the sample set passes (that would hide the real
+limitation, which the evals report per language instead).
+
+---
+
+## 19. Rule variants per language, Indic-safe word boundaries, and no "never share" guard
+
+**Chosen:** a rule keeps its universal condition (always evaluated) and may carry
+`variants: {ta, hi, roman}` OR-ed in for that language (`ta`→`ta`, `hi`→`hi`,
+`en`→`roman`, `mixed`/unknown→all). R001, R002 and R004 have Tamil, Hindi and
+romanised variants.
+
+**Word boundaries:** Python's `\b` is built on `\w`, which is false for Unicode
+combining marks (Tamil vowel signs and pulli, Devanagari matras and virama), so a
+trailing `\b` after "பணம்" or "पैसे" silently never matches, and without it a
+pattern matches inside longer words (Tamil "பின்" PIN inside "பின்னர்" = "later").
+Indic variants use `\<` / `\>` — expanded before compiling to lookarounds that treat
+letters *and* marks as word characters — which the alternation-anchoring validator
+accepts. Input is NFC-normalised because Tamil/Devanagari vowel signs can arrive
+precomposed or decomposed. `tests/test_rules_indic.py` pins the `\b` failure so it is
+a documented fact, not folklore.
+
+**No negation guard:** variants deliberately have no "never share your PIN"
+exclusion. A guard would also suppress scams that add "don't tell anyone" (a common
+secrecy tactic), proximity can't tell the two apart, and this project weights a
+missed critical scam far above a false alarm (decision 4, `FN_WEIGHT=5`). The cost —
+a legitimate warning that puts "PIN" near "refund" fires the critical rule, in every
+language, original English rule included — is pinned as a known limitation
+(`docs/BUGS_FOUND.md` bug 11).
+
+**Caveat that matters:** variants and translations were written by an AI assistant
+and have not been reviewed by native speakers.

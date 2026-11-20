@@ -155,10 +155,57 @@ the pattern agent to begin with. `checks_run` in every response will read
 `["rules"]` instead of `["pattern", "rules"]` — point at it as the honest signal it
 is, not something to explain away.
 
-## What not to demo yet
+## Multilingual (Tamil / Hindi) — works offline, rules-only
 
-`docs/CLAUDE.md`'s Status table and this project's `README.md` both say it
-plainly: no multilingual support (M7) and no RAG-grounded claim verification (M6)
-exist yet. Don't imply otherwise mid-demo — if asked, the honest answer is "not
-built yet, and here's why documentation matters more than a rushed seventh
-milestone" (`docs/suraksha-completion-prompts.md`'s closing note says the same).
+Pick a language in the selector (or leave it on **Auto-detect**), paste, check. Each
+of these is asserted by `tests/test_i18n.py` and was driven by hand in the browser:
+
+**6. A Hindi scam, auto-detected — the whole page answers in Hindi**
+```bash
+curl -s -X POST http://127.0.0.1:8000/v1/check \
+  -F "text=बधाई हो! आपको ₹500 का रिफंड मिला है। रिफंड पाने के लिए अपना UPI पिन दर्ज करें।"
+```
+→ `SCAM`, `R001_PIN_TO_RECEIVE`, `"language":"hi"`, verdict and reason in Hindi.
+**Say:** "Same rule, same guarantee, in Hindi. Look at the reporting channel — the name,
+number and link are exactly the official English ones. Those are never translated;
+they come from a hardcoded allowlist and the validator rejects anything else."
+
+**7. The override can't switch detection off**
+```bash
+curl -s -X POST http://127.0.0.1:8000/v1/check \
+  -F "text=बधाई हो! आपको ₹500 का रिफंड मिला है। रिफंड पाने के लिए अपना UPI पिन दर्ज करें।" \
+  -F "lang=ta"
+```
+→ still `SCAM`, now rendered in Tamil. **Say:** "I forced Tamil on a Hindi scam. An early
+version of this *missed* it — the override also chose which rules ran, and I found
+that by driving the UI myself (`docs/BUGS_FOUND.md` bug 12). Now the override only
+changes the output language; it can add coverage, never remove it."
+
+**8. While the model thinks** (online only): the page shows each check's progress in
+words — "rule-based detection: done · AI pattern analysis: checking..." — and a
+critical-rule `SCAM` appears immediately, because no model can soften it. A
+non-critical result is never shown early (a premature SAFE that flips is worse than
+a progress list).
+
+## The verification agent (optional, online only)
+
+Needs `EMBEDDING_MODEL_NAME`, a key, and an ingested corpus (`README.md` → "Verification
+agent / RAG corpus"). When it's on, `/healthz` lists `verification` and responses can
+carry `citations`. **Say plainly that the shipped corpus is placeholders** — the
+mechanism (retrieve, ground, cite, abstain when nothing is relevant) is real and
+tested; the sources are not authoritative until you ingest the real RBI/NPCI/DoT
+documents. It costs an extra embedding call and an extra model call per uncached
+message, so warm the cache (step 5) the same way.
+
+## Known limits to say out loud (don't let someone else find them)
+
+- Tamil/Hindi translations and the rule variants are **not native-reviewed**.
+- Only R001/R002/R004 have language variants; pure-script Tamil/Hindi KYC phishing with
+  no URL is largely missed by the rules (the evals show it: Hindi/Tamil recall ~0.88 on
+  a tiny, self-written sample).
+- A legitimate "never share your PIN" warning placed next to the word "refund" trips the
+  critical rule (`docs/BUGS_FOUND.md` bug 11) — a deliberate trade-off, not an oversight.
+- The `--live` accuracy numbers don't exist yet (free-tier quota); the mock numbers
+  measure the pipeline, not the model.
+- If asked about anything unbuilt: say so. `README.md`'s Known limitations is the
+  canonical list.

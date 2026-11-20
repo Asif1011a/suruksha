@@ -10,9 +10,12 @@ Full design: `docs/ARCHITECTURE.md`. Read it before any structural change.
 
 ## Current milestone
 
-**M5 done — rules engine, API+DB, aggregator+router+UI, pattern agent (LLM),
-evals+CI gate, and vision (screenshot input) are all in. M6 (RAG verification
-agent) is next; M7 (multilingual) after that.**
+**M0-M7 all built — rules engine, API+DB, aggregator+router+UI, pattern agent (LLM),
+evals+CI gate, vision (screenshot input), the RAG verification agent (M6) and
+Tamil/Hindi/code-mixed support (M7). What remains is not a milestone: replace the
+placeholder RAG corpus with real RBI/NPCI/DoT documents, get the Tamil/Hindi
+translations and rule variants reviewed by native speakers, and run the `--live`
+evals (free-tier quota). See `docs/suraksha-completion-prompts.md` Phases 5-6.**
 
 Build order: M0 rules → M1 API+DB → M2 aggregator+router+UI → M3 pattern agent (first LLM)
 → M4 evals+CI → M5 vision → M6 RAG → M7 multilingual.

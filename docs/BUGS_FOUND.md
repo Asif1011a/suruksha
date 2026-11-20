@@ -279,3 +279,115 @@ against the real observed findings for this exact message (`rules: benign/1.0`,
 unaffected — its stub always reports `suspicious` at a fixed confidence of `0.6`,
 below the new `0.75` floor — confirmed by re-running `python evals/run_evals.py` and
 diffing the table against the one committed in `README.md`: unchanged.
+
+---
+
+### 11. A legitimate "never share your PIN" warning fires the critical R001 rule
+
+**Symptom:** found while writing the Tamil/Hindi/romanised R001 variants and trying
+to give them a guard for the warning form: "Never share your PIN with anyone. Your
+refund has been processed." fires `R001_PIN_TO_RECEIVE` — a critical, unsoftenable
+`SCAM` — in English, and the same shape fires in every language.
+
+**Root cause:** R001 matches a PIN word within 40–50 characters of a receive/refund
+word, in either order, with no notion of negation. A bank's own warning is
+lexically identical to the scam it warns about. This predates M7: the English rule
+always did it.
+
+**How found:** a hard-negative test I wrote for the Hinglish variant failed — and the
+failure was not in the variant but in the *universal English* clause that runs for
+every language.
+
+**Not fixed, deliberately:** a negation guard was built and then removed. It also
+suppresses scams that add "don't tell anyone", proximity can't distinguish the two,
+and a missed critical scam costs far more than a false alarm on a rare warning that
+happens to sit next to "refund". Pinned in `tests/test_rules_indic.py`
+(`test_known_limitation_...`, plus `test_a_scam_with_a_secrecy_tactic_still_fires`
+as the reason) so any future change has to be a conscious one. See
+`docs/DESIGN_DECISIONS.md` decision 19.
+
+---
+
+### 12. A language override could silently disable detection — a Hindi scam came back SAFE
+
+**Symptom:** with the new language selector set to "Tamil", pasting a Hindi
+PIN-harvesting scam returned `SAFE` ("no red flags found") in Tamil.
+
+**Root cause:** the user's choice set `CaseState["language"]`, and the rules agent
+used that one value to decide which per-language rule variants to run. A wrong
+choice (or a misdetection in the other direction) therefore removed exactly the
+rules that would have fired.
+
+**How found:** manual testing in the browser, by driving the selector with a
+mismatched language — not by an automated test; the first version of the tests even
+asserted the buggy behaviour ("override means override").
+
+**Fixed in `210b72b`:** the rules agent evaluates under the chosen/state language
+**and** the language detected from the text and merges what fires, so an override
+can add rule variants but never subtract them. Tests now assert, for every wrong
+choice at graph and API level, that the scam is still `SCAM` and is rendered in the
+language the user asked for.
+
+---
+
+### 13. Python's `\b` never matches after a Tamil or Devanagari word that ends in a combining mark
+
+**Symptom:** nothing visible — that is the problem. A `\b`-anchored pattern for
+"பணம்" (money) or "पैसे" (money) is valid, loads cleanly, passes the alternation
+validator and simply never fires on the word it was written for.
+
+**Root cause:** `\b` is defined via `\w`, and `\w` is false for Unicode categories
+Mn/Mc — Tamil vowel signs and pulli, Devanagari matras and virama — which end most
+Tamil and many Hindi words. Dropping the trailing `\b` instead matches inside longer
+words (Tamil "பின்" PIN inside "பின்னர்" = "later").
+
+**How found:** the completion plan asked to "note whether `\b` behaves correctly for
+Tamil and Devanagari"; testing it showed it does not. Recorded as a finding, not
+worked around silently.
+
+**Fixed:** Indic variants use `\<`/`\>` (lookarounds over letters *and* marks), the
+anchoring validator accepts them, text is NFC-normalised. `tests/test_rules_indic.py`
+pins both the failure and the fix.
+
+---
+
+### 14. The live-eval cache stored failures as answers, with no error and no retry for a 503
+
+**Symptom:** a `--live` run abstained 10/10 and could not be diagnosed without
+re-spending quota — the cache entries held only `{verdict_level, latency_ms,
+abstained}`.
+
+**Root causes (three):** (1) no error string recorded; (2) a cached *abstention* was
+served as if it were an answer, forever, even after the cause was fixed; (3) the
+retry list covered `429`/quota/timeout but not `503 UNAVAILABLE` ("this model is
+currently experiencing high demand"), observed live, so a transient server overload
+abstained permanently after one attempt. A fourth, found alongside: `evals/run_evals.py`
+and `scripts/warm_demo_cache.py` still read `MODEL_NAME` with
+`os.environ.get(k, default)`, the blank-value bug of bug 9, so a blank `.env` value
+produced an empty model name in the cache key.
+
+**How found:** the user's own failed run, then reading the harness. The `cases_retried:
+0` in its JSON (no case ever entered the retry path) pointed away from rate limiting
+toward a non-retryable error — which was `.env` still pinning the retired
+`gemini-1.5-flash`.
+
+**Fixed in `cf859d3`:** `EvalResult.error` and the cache record the underlying
+`AgentFinding.error`; distinct causes are printed grouped and counted and saved as
+`abstention_errors`; cached abstentions are reported, not re-called, unless
+`--retry-abstained`; `503`/`UNAVAILABLE`/"high demand" are retryable; both `MODEL_NAME`
+reads use `or default`.
+
+---
+
+### 15. The completion plan's M6 premises were wrong in three ways
+
+Not a bug the tooling caught — a planning error found by reading the code before
+building, recorded because each would have shipped broken: (1) the plan said the
+`corpus_chunks` table "already exists in the schema"; it did not (no model, no
+migration, no pgvector extension), so migration `0002` and a dependency-free
+pgvector column type were needed; (2) it said the agent should return `unknown` when
+nothing is relevant, which with decision 4 would have floored most ordinary messages
+at CAUTION (decision 15 — "not applicable" is not a failure); (3) it assumed agents
+could reach the database, but `build_suraksha_graph()` took no engine, so it now
+takes the app's sessionmaker. Citations also initially used a renamed field to slip
+past the output validator; review rejected that (decision 16).

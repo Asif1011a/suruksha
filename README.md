@@ -27,8 +27,8 @@ a big-bang integration at the end.
 | M3 | Pattern agent — the first LLM, structured JSON output only | done |
 | M4 | Eval harness + CI gate | done |
 | M5 | Vision (screenshot input), size/type validation | done |
-| M6 | RAG verification agent | not started |
-| M7 | Multilingual (Tamil, Hindi, code-mixed) | not started |
+| M6 | RAG verification agent — grounds claims against a corpus and cites its sources | done (placeholder corpus; see below) |
+| M7 | Multilingual — Tamil, Hindi, Tanglish, Hinglish: detection, rule variants, translated output, per-language evals | done (not native-reviewed; see below) |
 
 ## Architecture
 
@@ -44,10 +44,12 @@ flowchart TD
     ING --> NORM[normalize]
     NORM -->|image input| VIS["vision extract<br/>(input adapter, not an agent)"]
     VIS --> NORM
-    NORM --> RULES["rules agent<br/>(deterministic, zero LLM)"]
+    NORM -->|"language: ta / hi / en / mixed"| RULES["rules agent<br/>(deterministic, zero LLM,<br/>per-language variants)"]
     NORM --> PATTERN["pattern agent<br/>(LLM, structured JSON only)"]
+    NORM --> VERIF["verification agent<br/>(RAG over a corpus, cites sources;<br/>optional)"]
     RULES --> AGG[aggregate]
     PATTERN --> AGG
+    VERIF --> AGG
     AGG -->|"critical rule fired?"| VERDICT{"verdict"}
     VERDICT -->|"SCAM / CAUTION / SAFE"| ROUTE[reporting_router]
     ROUTE --> RESP[respond]
@@ -62,9 +64,16 @@ flowchart TD
    `core/vision/extract.py` first (an input adapter inside this node, not a
    registered agent; see [design decision 10](docs/DESIGN_DECISIONS.md)) to turn
    the screenshot into `extracted_text` before anything downstream ever sees it.
-3. The rules agent and pattern agent (when a model is configured) run in parallel
-   against the same `extracted_text`, each producing an `AgentFinding` — never
-   prose, never a verdict of their own.
+   It also sets the message's language: the user's explicit choice if they made
+   one, else `core/language/detect.py` (`ta` / `hi` / `en`, or `mixed` whenever it
+   is unsure).
+3. The rules agent, the pattern agent (when a model is configured) and the
+   verification agent (when an embedding model is configured *and* a corpus has
+   been ingested) run in parallel against the same `extracted_text`, each
+   producing an `AgentFinding` — never prose, never a verdict of their own. The
+   verification agent's findings carry the `source`/`url` of the corpus chunks they
+   relied on; an agent whose job simply doesn't apply (nothing relevant in the
+   corpus) is "not applicable", which is deliberately *not* treated as a failure.
 4. `aggregate` fuses both findings with fixed arithmetic: a critical rule fires,
    or it doesn't; failures floor at `CAUTION`; otherwise a weighted score decides
    `SCAM`/`CAUTION`/`SAFE` (the full reasoning is decisions 2–6 in
@@ -76,6 +85,13 @@ flowchart TD
    `OFFICIAL_CHANNELS` before the response leaves the system — if that check ever
    fails, the entire response is replaced with a hand-written static fallback,
    not patched.
+
+`POST /v1/check/stream` is the same pipeline as `/v1/check` but streams
+newline-delimited JSON events as it runs (which checks exist, each one finishing,
+then the final result), so a slow model is a visible progress list rather than a
+blank screen. A critical-rule `SCAM` is also sent immediately — it can't be
+softened by any model, so it can never be contradicted by the final result;
+a non-critical result is never shown early.
 
 `GET /healthz` reports which agents are actually active
 (`active_agents`), whether vision is available, and — if degraded — the specific
@@ -140,6 +156,14 @@ already had an unrelated project's Postgres container bound to host port
 container — `docker-compose.yml` itself is unchanged and correct for a real
 fresh clone with no such conflict.
 
+That verification predates M6. Migration `0002_corpus_chunks` (the pgvector
+`VECTOR(768)` column, the `vector` extension and the hnsw index) and the pgvector
+retrieval query are **not yet verified against a real Postgres**: Docker Desktop
+failed to start on the machine this was built on (a stale `dockerInference` socket
+file), so only the SQLite path — brute-force cosine, migration up *and* down — was
+exercised. Run `docker compose up -d` and `alembic upgrade head`, then
+`python -m suraksha ingest domains/suraksha/corpus`, to confirm it on your side.
+
 Either path also works with `python -m suraksha check "<message>"` directly, with
 no server running at all.
 
@@ -155,10 +179,36 @@ floating alias — see `docs/CLAUDE.md`).
 
 `.env` is loaded once, at import time, by `core/config.py`, imported first by
 every entry point (`api/main.py`, `migrations/env.py`, `evals/run_evals.py`,
-`suraksha/cli.py`) — see `DESIGN_DECISIONS.md` decision 9 and `BUGS_FOUND.md` bug
+`suraksha/cli.py`, `scripts/warm_demo_cache.py`) — see `DESIGN_DECISIONS.md` decision 9 and `BUGS_FOUND.md` bug
 8 for why getting this list complete took two separate passes. **Create or edit
 `.env` before starting `uvicorn`, not after** — a server that's already running
 never re-reads it; if you started the server first, stop it (Ctrl-C) and restart.
+
+### Verification agent / RAG corpus (optional)
+
+The verification agent checks a message's claims against documents you ingest,
+and cites them. It is **off until you opt in**, and honestly absent (never a
+registered-but-always-"unknown" agent) until all of these hold: a healthy
+`MODEL_API_KEY`, `EMBEDDING_MODEL_NAME` set in `.env` (e.g. `gemini-embedding-001`
+— deliberately no default, so it can't silently build an empty index), and a
+non-empty corpus.
+
+```bash
+python -m suraksha ingest domains/suraksha/corpus   # idempotent: re-running replaces, never duplicates
+```
+
+Then restart `uvicorn`; `GET /healthz` lists `verification` in `active_agents`.
+**What ships in `domains/suraksha/corpus/` is three clearly marked PLACEHOLDER
+summaries, not regulator text** — replace them with the real RBI / NPCI / DoT
+documents listed in [`domains/suraksha/corpus/README.md`](domains/suraksha/corpus/README.md)
+before trusting a citation. On SQLite retrieval is brute-force cosine in Python;
+on Postgres it uses pgvector (`<=>`, hnsw index from migration `0002`).
+
+Quota: ingestion makes one batched embedding request per document, and each
+*uncached* check makes one embedding request plus one extra model call. Google's
+docs say limits are per model and per project but do not say whether embedding
+requests share a free-tier daily quota with text generation — check your own usage
+before ingesting a large corpus or demoing with this on.
 
 ### Web UI (optional)
 
@@ -172,11 +222,21 @@ npm install
 npm run dev
 ```
 
-Open the URL it prints (`http://localhost:5173`). Verified end-to-end against a
-fresh clone: submitted a legitimate-looking bank SMS through the form, confirmed
-`POST /v1/check` came back `200 OK` through the Vite proxy, and the page rendered
-the correct `SAFE` verdict with its "no red flags found" copy — not just that the
-page loads.
+Open the URL it prints (`http://localhost:5173`). The form calls
+`POST /v1/check/stream`, so you see each check's progress as it runs, and a
+language selector (**Auto-detect / English / தமிழ் / हिन्दी**) controls the
+language the page and the answer are shown in. Auto-detect is usually right; the
+selector exists because detection is sometimes wrong and the user knows better.
+Choosing a language changes the *output* language and can only **add** rule
+coverage, never remove it — a Hindi scam with "Tamil" selected is still caught
+(this was a real bug, found by driving the UI: `docs/BUGS_FOUND.md` bug 12).
+Reporting-channel names, phone numbers and URLs are never translated.
+
+Verified in a browser against a running backend: a Hindi scam auto-detected and
+rendered entirely in Hindi; the same text with Tamil forced rendered in Tamil and
+was still `SCAM`; the progress list appeared mid-request; an unreachable backend
+produced a plain-language message in the selected language (no stack trace, no
+blank page); no horizontal overflow at 375px.
 
 `npm run build && npm run preview` (port 4173 by default) exercises the same
 proxy against the production bundle instead of the dev server — useful for
@@ -201,8 +261,17 @@ mypy .
 python evals/run_evals.py                        # mock-llm, deterministic, no key needed
 python evals/run_evals.py --mock-error-rate 0.2   # noisier stub (default 0.1)
 python evals/run_evals.py --live                  # real pattern agent, needs MODEL_API_KEY
-python evals/run_evals.py --live --delay 3 --limit 15   # throttled, for a tight daily quota
+python evals/run_evals.py --live --delay 10 --limit 10  # throttled, for a tight daily quota
+python evals/run_evals.py --live --retry-abstained      # re-call cached failures once the cause is fixed
 ```
+
+A fully-abstained `--live` run is diagnosable without re-spending quota: each
+cached case records the underlying error, and the distinct errors are printed
+grouped and counted after the table (and saved as `abstention_errors` in the
+results JSON) — so "10/10 abstained" reads as, say, `10x pattern: ClientError: 404
+NOT_FOUND ...` rather than a mystery. A cached *abstention* is a recorded failure,
+not an answer: it is reported, not silently re-called, unless you pass
+`--retry-abstained`.
 
 **`--mock-llm` measures pipeline behaviour under a stub, not model quality.** Its
 pattern-agent stand-in (`evals/run_evals.py::_make_mock_pattern_caller`) is a
@@ -222,55 +291,94 @@ earned a few requests at a time against a free-tier quota, not generated in one
 sitting.
 
 The golden set ([`evals/golden/suraksha_v1.jsonl`](evals/golden/suraksha_v1.jsonl))
-has 135 labelled cases — 83 scam (`upi_pin`, `kyc_phishing`, `digital_arrest`) and
-52 legitimate (`bank_alert_legit`, `delivery_legit`, `marketing_legit`), including
-9 image-input cases with mocked OCR extraction. It's synthetic, written for this
-project rather than sampled from real victims — see
-[Known limitations](#known-limitations).
+has 175 labelled cases — 105 scam (`upi_pin`, `kyc_phishing`, `digital_arrest`) and
+70 legitimate (`bank_alert_legit`, `delivery_legit`, `marketing_legit`), including
+9 image-input cases with mocked OCR extraction, and tagged by language: English
+(129) plus Tamil (11), Hindi (11), Tanglish (10) and Hinglish (14). Results are
+reported **per language as well as per category**, because an aggregate can hide a
+0% recall in one language. It's synthetic, written for this project rather than
+sampled from real victims — and the 40 non-English cases were written by the same
+hands as the rule variants they exercise, with only 6–11 scam cases per language,
+so read the per-language rows as a sanity check on the pipeline, **not** as an
+independent estimate of real-world recall. Several are deliberately hard for the
+current rules (e.g. Tamil/Hindi KYC phishing with no Latin tokens and no URL),
+which is why those languages' recall is lower than English; that's measured, not
+tuned away.
 
 CI ([`.github/workflows/evals.yml`](.github/workflows/evals.yml)) runs the
 mock-llm evals on every PR and fails the build if the false-negative rate rises
 versus the committed baseline at
-[`evals/results/baseline.json`](evals/results/baseline.json). **That baseline is
-currently stale** — committed at 126 cases before M5's 9 image cases and before
-abstention scoring existed — because updating it is explicitly reserved for after
-a real `--live` run confirms the fix in decision/bug 12 holds with fresh data (see
-Phase 5), not something to bump quietly alongside a README rewrite.
+[`evals/results/baseline.json`](evals/results/baseline.json). The baseline was
+regenerated once when the golden set grew to 175 cases (it had been stale since
+126 cases, before the image cases and abstention scoring); it is a **mock-llm**
+baseline, so it guards the pipeline (rules, aggregator, router, language
+handling), not model quality — which only `--live` can measure.
 
 <!-- EVAL_TABLE_START -->
-_Generated by `python evals/run_evals.py --mock-llm` (error rate 0.10) at commit `3d2b3b6`. 135 cases, 6 categories._
+_Generated by `python evals/run_evals.py --mock-llm` (error rate 0.10) at commit `89c99ec`. 175 cases, 6 categories._
 
 | category | n | abstained | precision | recall | f1 | cost |
 |---|---|---|---|---|---|---|
-| bank_alert_legit | 18 | 0 (0.00) | n/a | n/a | n/a | 0.0 |
-| delivery_legit | 17 | 0 (0.00) | n/a | n/a | n/a | 0.0 |
-| digital_arrest | 25 | 0 (0.00) | 1.00 | 0.96 | 0.98 | 5.0 |
-| kyc_phishing | 26 | 0 (0.00) | 1.00 | 0.92 | 0.96 | 10.0 |
-| marketing_legit | 17 | 0 (0.00) | n/a | n/a | n/a | 0.0 |
-| upi_pin | 32 | 0 (0.00) | 1.00 | 0.91 | 0.95 | 15.0 |
-| **overall** | 135 | 0 (0.00) | 1.00 | 0.93 | 0.96 | 30.0 |
+| bank_alert_legit | 23 | 0 (0.00) | n/a | n/a | n/a | 0.0 |
+| delivery_legit | 21 | 0 (0.00) | n/a | n/a | n/a | 0.0 |
+| digital_arrest | 33 | 0 (0.00) | 1.00 | 0.97 | 0.98 | 5.0 |
+| kyc_phishing | 32 | 0 (0.00) | 1.00 | 0.88 | 0.93 | 20.0 |
+| marketing_legit | 21 | 0 (0.00) | n/a | n/a | n/a | 0.0 |
+| upi_pin | 45 | 0 (0.00) | 1.00 | 0.93 | 0.97 | 15.0 |
+| **overall** | 175 | 0 (0.00) | 1.00 | 0.93 | 0.96 | 40.0 |
 
-False-negative rate: **0.07** (excludes abstained cases). p95 latency: **63ms**.
+False-negative rate: **0.07** (excludes abstained cases). p95 latency: **23ms**.
+
+Per language (same 175 cases, grouped by the language tag instead of the category):
+
+| language | n | abstained | precision | recall | f1 | false-negative rate |
+|---|---|---|---|---|---|---|
+| en | 129 | 0 (0.00) | 1.00 | 0.95 | 0.97 | 0.05 |
+| hi | 11 | 0 (0.00) | 1.00 | 0.88 | 0.93 | 0.12 |
+| hinglish | 14 | 0 (0.00) | 1.00 | 0.82 | 0.90 | 0.18 |
+| ta | 11 | 0 (0.00) | 1.00 | 0.88 | 0.93 | 0.12 |
+| tanglish | 10 | 0 (0.00) | 1.00 | 1.00 | 1.00 | 0.00 |
 <!-- EVAL_TABLE_END -->
 
-The `abstained` column is new since the abstention-scoring fix (decision/bug 12) —
-it's `0` everywhere here because `--mock-llm` never actually times out or hits a
-rate limit; it exists specifically so a `--live` run under real network conditions
-can show its abstain rate honestly instead of it being invisible inside precision/
-recall.
+The `abstained` column exists since the abstention-scoring fix (decision/bug 6 and
+12) — it's `0` everywhere here because `--mock-llm` never actually times out or
+hits a rate limit; it exists so a `--live` run under real network conditions can
+show its abstain rate honestly instead of it being invisible inside
+precision/recall. The mock pattern agent only knows English keywords, so the
+non-English rows mostly reflect what the **rules** catch in those languages; they
+say nothing about the real model's multilingual ability. That is also unmeasured:
+no `--live` run has been completed yet (free-tier quota).
 
 ## Known limitations
 
 Stated plainly, not buried:
 
-- **No multilingual support at all (M7 not started).** The system is English-only
-  end to end — no language detection, no Tamil/Hindi rule variants, no `ta.json`/
-  `hi.json`. A message in Tamil or Hindi is processed as if it were English.
-- **No RAG-grounded claim verification (M6 not started).** There's no third agent
-  checking a specific claim ("your KYC will expire") against real regulatory
-  guidance — only the deterministic rules and the pattern agent's general
-  judgment.
-- **The golden set is synthetic, not collected.** All 135 cases were written for
+- **The multilingual layer has not been reviewed by a native speaker.** The Tamil
+  and Hindi translations (`ta.json`, `hi.json`, the web UI strings) and the Tamil,
+  Hindi and romanised rule variants for R001/R002/R004 were written by an AI
+  assistant and tested only against hand-written samples. Expect awkward phrasing
+  and missed spelling variants. Only three rules have variants; every other rule
+  (R007 lookalike domain aside) is English/Latin-script only, so pure-script Tamil
+  or Hindi phishing without a URL or Latin token is largely missed by the rules and
+  relies on the pattern agent — whose multilingual accuracy is unmeasured.
+- **Language detection is deliberately simple.** Native Tamil/Devanagari by letter
+  share; romanised Tanglish/Hinglish only by a small vocabulary of marker words, so
+  creative spellings read as English. When unsure it says `mixed` (which tries every
+  rule variant and answers in English) rather than guessing.
+- **The RAG corpus is placeholders.** The verification agent is built, tested and
+  wired in, but the three documents it ships with are hand-written summaries, not
+  regulator text, and none carries a URL. Until the real RBI/NPCI/DoT documents are
+  ingested its citations are not authoritative, and its retrieval quality (and how
+  often it correctly abstains) against a real corpus is unmeasured. pgvector
+  retrieval on a real Postgres has not been verified in this environment (Docker
+  would not start); the SQLite path, the migration and all the logic are.
+- **A "never share your PIN" warning near the word "refund" fires R001.** The
+  original English rule — and, by design, its Tamil/Hindi/romanised variants — flags
+  a legitimate bank warning that puts "PIN" within ~50 characters of
+  "refund"/"receive" as a critical, unsoftenable `SCAM`. A negation guard was
+  considered and rejected because it would also suppress scams that add "don't tell
+  anyone". Pinned in `tests/test_rules_indic.py`; `docs/BUGS_FOUND.md` bug 11.
+- **The golden set is synthetic, not collected.** All 175 cases were written for
   this project rather than sampled from real scam reports or real legitimate
   messages — it's a reasonable proxy for the patterns it was designed to cover,
   not a guarantee of real-world distribution.
