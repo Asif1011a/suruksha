@@ -1,29 +1,26 @@
 import { useEffect, useRef, useState } from "react";
+import { LANGUAGE_OPTIONS, STRINGS, renderLanguage } from "./i18n";
 
 // Verdict is never conveyed by colour alone: each level also gets a distinct
 // symbol, a text label, and its own border style (solid/dashed/thin) in App.css.
-const VERDICT_META = {
-  SCAM: { label: "SCAM", symbol: "⛔" },
-  CAUTION: { label: "CAUTION", symbol: "⚠" },
-  SAFE: { label: "SAFE", symbol: "✓" },
-};
+const VERDICT_SYMBOLS = { SCAM: "⛔", CAUTION: "⚠", SAFE: "✓" };
 
-function VerdictCard({ verdict, message }) {
-  const meta = VERDICT_META[verdict.level] ?? VERDICT_META.CAUTION;
+function VerdictCard({ verdict, message, t }) {
+  const level = VERDICT_SYMBOLS[verdict.level] ? verdict.level : "CAUTION";
   return (
-    <div className={`verdict-card verdict-${verdict.level.toLowerCase()}`} role="status" aria-live="polite">
+    <div className={`verdict-card verdict-${level.toLowerCase()}`} role="status" aria-live="polite">
       <span className="verdict-symbol" aria-hidden="true">
-        {meta.symbol}
+        {VERDICT_SYMBOLS[level]}
       </span>
-      <span className="verdict-label">{meta.label}</span>
+      <span className="verdict-label">{t.verdicts[level]}</span>
       <p className="verdict-message">{message}</p>
     </div>
   );
 }
 
-function ReasonsList({ reasons }) {
+function ReasonsList({ reasons, t }) {
   if (!reasons.length) {
-    return <p className="reasons-empty">No specific red flags were matched.</p>;
+    return <p className="reasons-empty">{t.noFlags}</p>;
   }
   return (
     <ul className="reasons-list">
@@ -34,44 +31,30 @@ function ReasonsList({ reasons }) {
   );
 }
 
-const CHECK_LABELS = {
-  rules: "rule-based detection",
-  pattern: "AI pattern analysis",
-  verification: "official-guidance check",
-  vision: "screenshot reading",
-};
-
-function ChecksRunNote({ checksRun }) {
-  const ran = checksRun.map((c) => CHECK_LABELS[c] ?? c);
+function ChecksRunNote({ checksRun, t }) {
+  const ran = checksRun.map((c) => t.checks[c] ?? c);
   const patternMissing = !checksRun.includes("pattern");
   return (
     <p className="checks-run">
-      Checks run: {ran.length ? ran.join(", ") : "none"}
-      {patternMissing && " -- AI pattern analysis was not available for this check, rule-based detection only."}
+      {t.checksRun} {ran.length ? ran.join(", ") : t.none}
+      {patternMissing && ` -- ${t.aiMissing}`}
     </p>
   );
 }
 
-// Status is always written out as words -- never just a colour or an icon.
-const PROGRESS_STATUS_TEXT = {
-  running: "checking...",
-  done: "done",
-  failed: "couldn't complete",
-  skipped: "not needed for this message",
-};
-
 // What someone sees while the slower (model-backed) checks run, so a 5-8
 // second wait is never a blank screen. Rule-based detection finishes in
 // milliseconds; the rest show as "checking..." until their own event arrives.
-function CheckProgress({ checks, done }) {
+// Status is always written out as words -- never just a colour or an icon.
+function CheckProgress({ checks, done, t }) {
   return (
-    <ol className="progress" role="status" aria-live="polite" aria-label="Progress of the checks">
+    <ol className="progress" role="status" aria-live="polite" aria-label={t.progressLabel}>
       {checks.map((name) => {
         const state = done[name] ?? "running";
         return (
           <li key={name} className={`progress-${state}`}>
-            <span className="progress-name">{CHECK_LABELS[name] ?? name}</span>
-            <span className="progress-state">{PROGRESS_STATUS_TEXT[state]}</span>
+            <span className="progress-name">{t.checks[name] ?? name}</span>
+            <span className="progress-state">{t[`st_${state}`]}</span>
           </li>
         );
       })}
@@ -79,15 +62,19 @@ function CheckProgress({ checks, done }) {
   );
 }
 
-function Channel({ channel, heading }) {
+// Channel names, phone numbers and URLs come from the API verbatim and are
+// deliberately never translated here (docs/DESIGN_DECISIONS.md decision 7).
+function Channel({ channel, heading, t }) {
   if (!channel) return null;
   return (
     <div className="channel">
       <h3>{heading}</h3>
-      <p className="channel-name">{channel.name}</p>
+      <p className="channel-name" lang="en">
+        {channel.name}
+      </p>
       {channel.phone && (
         <p>
-          Phone: <a href={`tel:${channel.phone}`}>{channel.phone}</a>
+          {t.phone} <a href={`tel:${channel.phone}`}>{channel.phone}</a>
         </p>
       )}
       {channel.url && (
@@ -101,11 +88,11 @@ function Channel({ channel, heading }) {
   );
 }
 
-function Citations({ citations }) {
+function Citations({ citations, t }) {
   if (!citations?.length) return null;
   return (
     <>
-      <h2>Sources checked</h2>
+      <h2>{t.sources}</h2>
       <ul className="citations">
         {citations.map((c) => (
           <li key={`${c.source}|${c.url ?? ""}`}>
@@ -131,7 +118,7 @@ const ACCEPTED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 // hangs past this still has to end with a plain-language error, not spin.
 const REQUEST_TIMEOUT_MS = 30000;
 
-function ImagePicker({ imageFile, onPick, onClear, fileInputRef }) {
+function ImagePicker({ imageFile, onPick, onClear, fileInputRef, t }) {
   // Object URLs are created exactly once per file (not on every render, which
   // would leak a blob URL each time the parent re-renders -- e.g. every
   // keystroke in the textarea) and revoked on cleanup.
@@ -151,7 +138,7 @@ function ImagePicker({ imageFile, onPick, onClear, fileInputRef }) {
     <div className="image-input">
       <div className="image-input-row">
         <label htmlFor="image-picker" className="image-picker-label">
-          {imageFile ? "Change screenshot" : "Attach a screenshot"}
+          {imageFile ? t.change : t.attach}
         </label>
         <input
           id="image-picker"
@@ -160,13 +147,13 @@ function ImagePicker({ imageFile, onPick, onClear, fileInputRef }) {
           accept={ACCEPTED_IMAGE_TYPES.join(",")}
           onChange={(e) => onPick(e.target.files?.[0] ?? null)}
         />
-        <span className="image-input-hint">or paste a screenshot anywhere on this page (Ctrl+V / Cmd+V)</span>
+        <span className="image-input-hint">{t.pasteHint}</span>
       </div>
       {imageFile && previewUrl && (
         <div className="image-preview">
-          <img src={previewUrl} alt="Selected screenshot preview" />
+          <img src={previewUrl} alt={t.previewAlt} />
           <button type="button" className="image-remove" onClick={onClear}>
-            Remove image
+            {t.removeImage}
           </button>
         </div>
       )}
@@ -195,6 +182,15 @@ async function readNdjson(response, onEvent) {
   if (tail) onEvent(JSON.parse(tail));
 }
 
+function loadSavedLanguage() {
+  try {
+    const saved = window.localStorage.getItem("suraksha.lang");
+    return LANGUAGE_OPTIONS.some((o) => o.value === saved) ? saved : "auto";
+  } catch {
+    return "auto"; // private window / blocked storage: just don't remember
+  }
+}
+
 export default function App() {
   const [text, setText] = useState("");
   const [moneyLost, setMoneyLost] = useState(false);
@@ -206,8 +202,18 @@ export default function App() {
   // critical rule fired -- an unsoftenable SCAM verdict shown before the rest finish.
   const [progress, setProgress] = useState({ checks: [], done: {} });
   const [provisional, setProvisional] = useState(null);
+  // Errors are stored as a string-table key (or a server-supplied plain-language
+  // detail) so they re-render correctly if the language is changed afterwards.
   const [error, setError] = useState(null);
+  // "auto" lets the server detect the language; any other value is the user's
+  // override -- detection will sometimes be wrong and the user knows better.
+  const [language, setLanguage] = useState(loadSavedLanguage);
   const fileInputRef = useRef(null);
+
+  // The page's own text follows the user's choice; on "auto" it stays English
+  // until a check comes back, then matches the language that check was rendered in.
+  const uiLang = language !== "auto" ? language : renderLanguage(result?.language);
+  const t = STRINGS[uiLang];
 
   useEffect(() => {
     fetch("/healthz")
@@ -215,6 +221,14 @@ export default function App() {
       .then((d) => setVisionAvailable(Boolean(d.vision_available)))
       .catch(() => setVisionAvailable(false));
   }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("suraksha.lang", language);
+    } catch {
+      /* not remembering is fine */
+    }
+  }, [language]);
 
   // Clipboard paste is the primary way to attach a screenshot -- a judge will
   // screenshot and Ctrl+V, not necessarily use the file picker.
@@ -265,6 +279,7 @@ export default function App() {
       const formData = new FormData();
       if (text.trim()) formData.append("text", text);
       formData.append("money_already_lost", moneyLost ? "true" : "false");
+      formData.append("lang", language);
       if (imageFile) formData.append("image", imageFile);
 
       const response = await fetch("/v1/check/stream", { method: "POST", body: formData, signal: controller.signal });
@@ -277,7 +292,7 @@ export default function App() {
         // instead of a bare status code, which tells the user nothing about
         // what to actually do next.
         const body = await response.json().catch(() => null);
-        throw new Error(body?.detail || "Something went wrong checking this message. Please try again in a moment.");
+        throw Object.assign(new Error(body?.detail || ""), { key: body?.detail ? null : "errHttp" });
       }
 
       let final = null;
@@ -291,23 +306,25 @@ export default function App() {
         } else if (ev.event === "final") {
           final = ev.result;
         } else if (ev.event === "error") {
-          throw new Error(ev.detail || "Something went wrong. Please try again.");
+          throw Object.assign(new Error(ev.detail || ""), { key: ev.detail ? null : "errGeneric" });
         }
       });
-      if (!final) throw new Error("The check ended before it finished. Please try again.");
+      if (!final) throw Object.assign(new Error(""), { key: "errEnded" });
       setResult(final);
       setProvisional(null);
       setStatus("done");
     } catch (err) {
       if (err.name === "AbortError") {
-        setError("This is taking longer than expected. Check your connection and try again.");
+        setError({ key: "errTimeout" });
       } else if (err instanceof TypeError) {
         // fetch() throws a bare TypeError ("Failed to fetch") for any
         // network-level failure -- server down, DNS failure, no connection --
         // with no detail a user could act on, so it's never shown directly.
-        setError("Can't reach the server right now. Check your connection and try again in a moment.");
+        setError({ key: "errNetwork" });
+      } else if (err.message) {
+        setError({ text: err.message }); // the server's own plain-language detail
       } else {
-        setError(err.message || "Something went wrong. Please try again.");
+        setError({ key: err.key || "errGeneric" });
       }
       setProvisional(null);
       setStatus("error");
@@ -316,79 +333,96 @@ export default function App() {
     }
   }
 
+  const resultLang = renderLanguage(result?.language);
+
   return (
-    <main className="app">
+    <main className="app" lang={uiLang}>
       <h1>Suraksha</h1>
-      <p className="tagline">Paste a suspicious message (or a screenshot of one) and check it for known scam patterns.</p>
+      <p className="tagline">{t.tagline}</p>
 
       <form onSubmit={handleSubmit} className="check-form">
-        <label htmlFor="message">Message to check</label>
+        <div className="language-row">
+          <label htmlFor="language">{t.languageLabel}</label>
+          <select id="language" value={language} onChange={(e) => setLanguage(e.target.value)}>
+            {LANGUAGE_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value} lang={o.value === "auto" ? uiLang : o.value}>
+                {o.labels[uiLang]}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <label htmlFor="message">{t.messageLabel}</label>
         <textarea
           id="message"
           value={text}
           onChange={(e) => setText(e.target.value)}
           rows={6}
-          placeholder="Paste the SMS, WhatsApp message, or email here..."
+          placeholder={t.placeholder}
         />
 
         {visionAvailable ? (
-          <ImagePicker imageFile={imageFile} onPick={setImageFile} onClear={clearImage} fileInputRef={fileInputRef} />
+          <ImagePicker
+            imageFile={imageFile}
+            onPick={setImageFile}
+            onClear={clearImage}
+            fileInputRef={fileInputRef}
+            t={t}
+          />
         ) : (
-          <p className="vision-unavailable-note">
-            Screenshot checking isn't available right now (no image model configured). Paste the message text above instead.
-          </p>
+          <p className="vision-unavailable-note">{t.visionOff}</p>
         )}
 
         <label className="checkbox-row">
           <input type="checkbox" checked={moneyLost} onChange={(e) => setMoneyLost(e.target.checked)} />
-          I have already lost money because of this
+          {t.moneyLost}
         </label>
         <button type="submit" disabled={status === "loading" || (!text.trim() && !imageFile)}>
-          {status === "loading" ? "Checking..." : "Check message"}
+          {status === "loading" ? t.checking : t.check}
         </button>
       </form>
 
       {status === "error" && (
         <p className="error-banner" role="alert">
-          {error}
+          {error?.text ?? t[error?.key ?? "errGeneric"]}
         </p>
       )}
 
       {status === "loading" && (
         <section className="result" aria-live="polite">
           {provisional && (
-            <>
-              <VerdictCard verdict={provisional.verdict} message={provisional.verdict_message} />
-              <p className="confirming">Confirming with the remaining checks...</p>
-              <h2>Why</h2>
-              <ReasonsList reasons={provisional.reasons} />
-            </>
+            <div lang={renderLanguage(provisional.language)}>
+              <VerdictCard verdict={provisional.verdict} message={provisional.verdict_message} t={t} />
+              <p className="confirming">{t.confirming}</p>
+              <h2>{t.why}</h2>
+              <ReasonsList reasons={provisional.reasons} t={t} />
+            </div>
           )}
-          {progress.checks.length > 0 && <CheckProgress checks={progress.checks} done={progress.done} />}
+          {progress.checks.length > 0 && <CheckProgress checks={progress.checks} done={progress.done} t={t} />}
         </section>
       )}
 
       {status === "done" && result && (
-        <section className="result" aria-live="polite">
-          <VerdictCard verdict={result.verdict} message={result.verdict_message} />
-          <ChecksRunNote checksRun={result.checks_run} />
+        <section className="result" aria-live="polite" lang={resultLang}>
+          <VerdictCard verdict={result.verdict} message={result.verdict_message} t={t} />
+          <ChecksRunNote checksRun={result.checks_run} t={t} />
 
-          <h2>Why</h2>
-          <ReasonsList reasons={result.reasons} />
+          <h2>{t.why}</h2>
+          <ReasonsList reasons={result.reasons} t={t} />
 
-          <Citations citations={result.citations} />
+          <Citations citations={result.citations} t={t} />
 
           {(result.action_plan.primary || result.action_plan.secondary) && (
             <>
-              <h2>Where to report this</h2>
-              <Channel channel={result.action_plan.primary} heading="Report here" />
-              <Channel channel={result.action_plan.secondary} heading="Also consider" />
+              <h2>{t.reportTitle}</h2>
+              <Channel channel={result.action_plan.primary} heading={t.reportHere} t={t} />
+              <Channel channel={result.action_plan.secondary} heading={t.alsoConsider} t={t} />
             </>
           )}
 
           {result.action_plan.checklist.length > 0 && (
             <>
-              <h2>Evidence to keep</h2>
+              <h2>{t.evidence}</h2>
               <ul className="checklist">
                 {result.action_plan.checklist.map((item) => (
                   <li key={item}>{item}</li>

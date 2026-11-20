@@ -63,7 +63,8 @@ body {
      hand: 375px viewport + 32px root font-size overflowed to 564px before
      this, entirely from that one unwrapped link. */
   overflow-wrap: break-word;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Nirmala UI", "Noto Sans Tamil", "Noto Sans Devanagari",
+    "Latha", "Mangal", sans-serif;
   line-height: 1.5;
 }
 
@@ -373,4 +374,32 @@ a {
 
 .citations {
   padding-left: 1.25rem;
+}
+
+/* Language selector (overrides server-side detection). */
+.language-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.25rem;
+}
+
+.language-row label {
+  margin: 0;
+}
+
+.language-row select {
+  font: inherit;
+  color: var(--fg);
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.35rem 0.5rem;
+}
+
+/* Tamil and Devanagari carry vowel signs above and below the line: the default
+   1.5 line-height clips them in some fonts. */
+:lang(ta),
+:lang(hi) {
+  line-height: 1.7;
 }
