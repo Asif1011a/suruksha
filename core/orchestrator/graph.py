@@ -23,6 +23,7 @@ from langgraph.graph import END, START, StateGraph
 
 from core.agents.base import Agent, AgentFinding, Reason, is_failed, is_not_applicable
 from core.guardrails.output_validator import validate
+from core.language.detect import detect_language
 from core.orchestrator.aggregator import aggregate
 from core.orchestrator.state import CaseState, Entities
 from core.vision.extract import VisionCaller, extract
@@ -51,6 +52,18 @@ _DEFAULT_ENTITIES: Entities = {
     "amounts": [],
     "claimed_sender": None,
 }
+
+
+_USER_SELECTABLE_LANGUAGES = {"en", "ta", "hi"}
+_FALLBACK_LANGUAGE = "en"
+
+
+def language_for(state: CaseState, text: str) -> str:
+    """The user's explicit choice if they made one, else detection on `text`."""
+    hint = state.get("language_hint")
+    if hint in _USER_SELECTABLE_LANGUAGES:
+        return str(hint)
+    return detect_language(text)
 
 
 @dataclass
@@ -92,9 +105,10 @@ def make_normalize_node(
         raw_input = state.get("raw_input") or {}
 
         if raw_input.get("kind") != "image":
+            text = raw_input.get("text") or ""
             return {
-                "language": "en",
-                "extracted_text": raw_input.get("text") or "",
+                "language": language_for(state, text),
+                "extracted_text": text,
                 "entities": dict(_DEFAULT_ENTITIES),
             }
 
@@ -117,7 +131,7 @@ def make_normalize_node(
             )
             return {
                 "raw_input": cleared_raw_input,
-                "language": "en",
+                "language": language_for(state, ""),
                 "extracted_text": "",
                 "entities": dict(_DEFAULT_ENTITIES),
                 "findings": [vision_finding],
@@ -137,7 +151,7 @@ def make_normalize_node(
             )
             return {
                 "raw_input": cleared_raw_input,
-                "language": "en",
+                "language": language_for(state, ""),
                 "extracted_text": "",
                 "entities": dict(_DEFAULT_ENTITIES),
                 "findings": [vision_finding],
@@ -146,7 +160,7 @@ def make_normalize_node(
         entities = {**_DEFAULT_ENTITIES, **{k: v for k, v in result.entities.items() if k in _DEFAULT_ENTITIES}}
         return {
             "raw_input": cleared_raw_input,
-            "language": "en",
+            "language": language_for(state, result.extracted_text),
             "extracted_text": result.extracted_text,
             "entities": entities,
         }
@@ -187,7 +201,9 @@ def make_reporting_router_node(router: Callable[[CaseState], dict]) -> Callable[
 
 
 def _resolve(key: str, params: dict, translations: dict, language: str) -> str:
-    template = translations.get(language, {}).get(key, key)
+    # language -> English -> the raw key: a missing translation degrades to
+    # English, never to a bare "verdict.scam" in front of a user.
+    template = translations.get(language, {}).get(key) or translations.get(_FALLBACK_LANGUAGE, {}).get(key, key)
     try:
         return template.format(**params)
     except (KeyError, IndexError):
@@ -252,6 +268,7 @@ def make_respond_node(config: DomainConfig) -> Callable[[CaseState], Coroutine[A
             citation_urls = await config.citation_urls()
 
         response = {
+            "language": language,
             "verdict": {"level": verdict["level"], "score": verdict["score"]},
             "verdict_message": _resolve(verdict_message_key, {}, config.translations, language),
             "reasons": reasons,

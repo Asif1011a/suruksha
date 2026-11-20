@@ -31,7 +31,7 @@ class RulesAgent(Agent):
         try:
             text = state.get("extracted_text") or ""
             rulepack = load_rulepacks(self._rulepacks_dir)
-            fired = evaluate(rulepack, text)
+            fired = evaluate(rulepack, text, state.get("language") or "en")
         except Exception as exc:  # noqa: BLE001 -- agents never raise
             return AgentFinding(
                 agent=self.name,

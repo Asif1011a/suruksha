@@ -54,6 +54,7 @@ from core.rag.retrieve import (
     min_score_from_env,
     retrieve,
 )
+from domains.suraksha.agents._language import language_note
 from domains.suraksha.agents.pattern_agent import (
     DEFAULT_MODEL_NAME,
     ModelCaller,
@@ -203,13 +204,7 @@ class VerificationAgent(Agent):
         chunks = await self._retriever(self._sessionmaker, vectors[0], k=self._top_k, min_score=self._min_score)
         if not chunks:
             return _not_applicable(int((time.perf_counter() - start) * 1000), "no_grounding")
-        system_prompt = self._system_prompt
-        if language in ("ta", "hi", "mixed"):
-            system_prompt += (
-                f"\n\n## This message\n\nThe message's detected language is `{language}` "
-                "(ta = Tamil, hi = Hindi, mixed = romanised/code-mixed Indian-language text)."
-            )
-        raw = await self._model_caller(system_prompt, _build_user_content(text, chunks))
+        raw = await self._model_caller(self._system_prompt + language_note(language), _build_user_content(text, chunks))
         return self._parse(raw, chunks, int((time.perf_counter() - start) * 1000))
 
     async def run(self, state: CaseState) -> AgentFinding:

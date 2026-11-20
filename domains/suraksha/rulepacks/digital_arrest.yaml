@@ -8,7 +8,12 @@
 # matching inside "payment", this produced false positives on plain delivery/payment
 # confirmation SMS. "ed" is spelled out as "enforcement directorate" instead of the
 # acronym, trading a small amount of recall (a bare "ED" mention alone no longer
-# fires this rule) for precision on everyday text.
+# fires this rule) for precision on everyday text. The romanised variant keeps the
+# same discipline (no bare "ed").
+#
+# M7 language variants: same caveats as upi.yaml's header (\< \> not \b for Tamil
+# and Devanagari; conservative; not native-speaker reviewed; recall unproven).
+# Both clauses must match, as in the universal condition.
 
 - id: R004_DIGITAL_ARREST
   severity: critical
@@ -19,3 +24,16 @@
     all:
       - text_matches: "\\b(police|cbi|enforcement directorate|court|customs|warrant|arrest)\\b"
       - text_matches: "\\b(pay|transfer|fine|settlement|bail)\\b"
+  variants:
+    hi:
+      all:
+        - text_matches: '\<(पुलिस|सीबीआई|कोर्ट|अदालत|वारंट|गिरफ्तार|गिरफ्तारी|कस्टम|कस्टम्स|ईडी|प्रवर्तन निदेशालय)\>'
+        - text_matches: '(जुर्माना|जमानत|ट्रांसफर|भुगतान|सेटलमेंट|पैसे जमा|पैसे भेज)'
+    ta:
+      all:
+        - text_matches: '\<(போலீஸ்|போலிஸ்|காவல்துறை|சிபிஐ|நீதிமன்ற|கைது|வாரண்ட்|சுங்க|அமலாக்க)'
+        - text_matches: '(அபராதம்|ஜாமீன்|செலுத்த|பரிமாற்ற|டிரான்ஸ்பர்|பணம் அனுப்)'
+    roman:
+      all:
+        - text_matches: '\b(police|cbi|warrant|arrest|giraftar|giraftari|girftaar|gireftar|gireftari|court|customs|kaidhu|kaithu|enforcement directorate)\b'
+        - text_matches: '\b(paisa|paise|fine|jurmana|bhugtan|bhugtaan|transfer|bail|jamanat|settlement|aparatham|panam|kattunga|anuppunga|bhejo|bhejiye|bhejna)\b'

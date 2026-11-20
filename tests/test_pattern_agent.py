@@ -173,3 +173,48 @@ async def test_live_pattern_agent_smoke() -> None:
     assert finding.signal in {"benign", "suspicious", "malicious", "unknown"}
     if finding.signal == "unknown":
         pytest.fail(f"live call failed: {finding.error}")
+
+
+# --- M7: the detected language reaches the prompt, and keys the cache ------------------------------
+
+_OK = {"signal": "suspicious", "confidence": 0.7, "reason_codes": []}
+
+
+def _spy(seen: list):
+    async def caller(system_prompt: str, text: str) -> str:
+        seen.append(system_prompt)
+        return json.dumps(_OK)
+
+    return caller
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("language", "needle"), [("ta", "Tamil"), ("hi", "Hindi"), ("mixed", "code-mixed")])
+async def test_indian_language_is_named_in_the_system_prompt(language: str, needle: str) -> None:
+    seen: list[str] = []
+    state = make_case_state("some message")
+    state["language"] = language
+    await PatternAgent(model_caller=_spy(seen)).run(state)
+    assert needle in seen[0]
+    assert f"`{language}`" in seen[0]
+    # The output contract and closed code list are untouched by the addendum.
+    assert "Closed reason code list" in seen[0] and "strict JSON only" in seen[0]
+
+
+@pytest.mark.asyncio
+async def test_english_prompt_has_no_language_addendum() -> None:
+    seen: list[str] = []
+    await PatternAgent(model_caller=_spy(seen)).run(make_case_state("some message"))
+    assert "This message's language" not in seen[0]
+
+
+@pytest.mark.asyncio
+async def test_the_same_text_in_two_languages_is_not_a_cache_hit() -> None:
+    seen: list[str] = []
+    agent = PatternAgent(model_caller=_spy(seen))
+    en, ta = make_case_state("identical words"), make_case_state("identical words")
+    ta["language"] = "ta"
+    await agent.run(en)
+    await agent.run(ta)
+    await agent.run(en)  # same language again: now it IS a hit
+    assert len(seen) == 2

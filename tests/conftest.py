@@ -17,6 +17,7 @@ def make_case_state(text: str, *, money_already_lost: bool = False, verdict: dic
         "trace_id": "test-trace",
         "raw_input": {"kind": "text", "text": text, "image_ref": None, "image_bytes": None, "image_mime_type": None},
         "language": "en",
+        "language_hint": None,
         "extracted_text": text,
         "entities": {"urls": [], "upi_vpas": [], "phone_numbers": [], "amounts": [], "claimed_sender": None},
         "money_already_lost": money_already_lost,
@@ -31,6 +32,7 @@ def make_case_state(text: str, *, money_already_lost: bool = False, verdict: dic
 
 import zlib
 
+import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from core.memory.models import EMBEDDING_DIM
@@ -52,8 +54,23 @@ async def hash_embedder(texts: list[str], task_type: str) -> list[list[float]]:
     return [hash_vector(t) for t in texts]
 
 
+_TEST_ENGINES: list = []
+
+
 async def make_test_sessionmaker() -> async_sessionmaker[AsyncSession]:
-    """A fresh in-memory SQLite DB with all tables created (incl. corpus_chunks)."""
+    """A fresh in-memory SQLite DB with all tables created (incl. corpus_chunks).
+    The engine is disposed after the test by `_dispose_test_engines` below: left
+    alive, aiosqlite's worker thread outlives the test's event loop and raises
+    "Event loop is closed" in the background (an intermittent
+    PytestUnhandledThreadExceptionWarning)."""
     engine = make_engine("sqlite+aiosqlite:///:memory:")
+    _TEST_ENGINES.append(engine)
     await init_models(engine)
     return make_sessionmaker(engine)
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _dispose_test_engines():  # type: ignore[no-untyped-def]
+    yield
+    while _TEST_ENGINES:
+        await _TEST_ENGINES.pop().dispose()

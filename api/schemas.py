@@ -48,3 +48,6 @@ class CheckResponse(BaseModel):
     action_plan: ActionPlanOut
     checks_run: list[str]
     citations: list[CitationOut] = []
+    # The language the response was rendered in: the user's override if they
+    # gave one, else what detection chose ("mixed" renders in English).
+    language: str = "en"

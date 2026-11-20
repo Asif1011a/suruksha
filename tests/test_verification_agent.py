@@ -272,7 +272,7 @@ async def test_detected_indian_language_is_passed_to_the_prompt_english_is_not(t
     agent = _agent(sm, _caller({"signal": "benign", "confidence": 0.5, "reason_codes": [], "evidence_ids": [1]}, seen))
     await _run(agent, SCAM, language="ta")
     await _run(agent, SCAM + " again please", language="en")
-    assert "detected language is `ta`" in seen[0][0]
+    assert "detected language code `ta`" in seen[0][0]
     assert "detected language" not in seen[1][0]
 
 

@@ -24,7 +24,7 @@ from domains.suraksha.constants import OFFICIAL_CHANNELS, STATIC_FALLBACK_RESPON
 logger = logging.getLogger(__name__)
 
 _PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
-_I18N_PATH = Path(__file__).resolve().parent / "i18n" / "en.json"
+_I18N_DIR = Path(__file__).resolve().parent / "i18n"
 
 _DEFAULT_PROVIDER = "gemini"
 
@@ -32,8 +32,13 @@ _VISION_UNREADABLE_REASON = Reason(code="V001_IMAGE_UNREADABLE", message_key="vi
 
 
 def _load_translations() -> dict:
-    with open(_I18N_PATH, encoding="utf-8") as f:
-        return json.load(f)
+    """Merge every i18n/<lang>.json (each file is keyed by its language code at
+    the top level, e.g. {"ta": {...}}). English is the fallback language."""
+    merged: dict = {}
+    for path in sorted(_I18N_DIR.glob("*.json")):
+        with open(path, encoding="utf-8") as f:
+            merged.update(json.load(f))
+    return merged
 
 
 def _load_vision_prompt() -> str:

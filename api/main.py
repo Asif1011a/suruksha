@@ -56,6 +56,7 @@ from domains.suraksha.register import build_suraksha_graph
 # different user_hash after every redeploy).
 _USER_HASH_SALT = os.environ.get("USER_HASH_SALT") or secrets.token_hex(16)
 
+_LANG_CHOICES = {"auto", "en", "ta", "hi"}
 _STREAM_ERROR_DETAIL = "Something went wrong while checking this message. Please try again."
 
 
@@ -105,6 +106,16 @@ async def healthz() -> dict:
     }
 
 
+def _language_hint(lang: str | None) -> str | None:
+    """None/"auto" -> detect; "en"/"ta"/"hi" -> the user's override. Anything
+    else is a client bug, answered plainly rather than silently ignored."""
+    if lang is None or lang == "" or lang == "auto":
+        return None
+    if lang not in _LANG_CHOICES:
+        raise HTTPException(status_code=400, detail="Unsupported language. Choose auto, en, ta or hi.")
+    return lang
+
+
 async def _read_input(text: str | None, image: UploadFile | None) -> tuple[str, bytes | None, str | None]:
     """Validate the request body; returns (kind, image_bytes, image_mime_type).
     Raises HTTPException(400) with a plain-language message -- always before any
@@ -135,9 +146,15 @@ async def _read_input(text: str | None, image: UploadFile | None) -> tuple[str, 
 
 
 def _graph_input(
-    kind: str, text: str | None, image_bytes: bytes | None, image_mime_type: str | None, money_already_lost: bool
+    kind: str,
+    text: str | None,
+    image_bytes: bytes | None,
+    image_mime_type: str | None,
+    money_already_lost: bool,
+    language_hint: str | None = None,
 ) -> dict:
     return {
+        "language_hint": language_hint,
         "raw_input": {
             "kind": kind,
             "text": text if kind == "text" else None,
@@ -168,6 +185,7 @@ async def _persist(
         findings=result["findings"],
         verdict=result["verdict"],
         input_kind=kind,
+        language=result.get("language"),
     )
     response = result["response"]
     return CheckResponse(
@@ -179,6 +197,7 @@ async def _persist(
         action_plan=response["action_plan"],
         checks_run=response["checks_run"],
         citations=response.get("citations", []),
+        language=response.get("language", "en"),
     )
 
 
@@ -188,13 +207,17 @@ async def check(
     client_id: Annotated[str | None, Form()] = None,
     store_text: Annotated[bool, Form()] = False,
     money_already_lost: Annotated[bool, Form()] = False,
+    lang: Annotated[str | None, Form()] = None,
     image: Annotated[UploadFile | None, File()] = None,
     session: AsyncSession = Depends(get_session),  # noqa: B008 -- FastAPI DI idiom
 ) -> CheckResponse:
+    hint = _language_hint(lang)
     kind, image_bytes, image_mime_type = await _read_input(text, image)
 
     start = time.perf_counter()
-    result = await app.state.graph.ainvoke(_graph_input(kind, text, image_bytes, image_mime_type, money_already_lost))
+    result = await app.state.graph.ainvoke(
+        _graph_input(kind, text, image_bytes, image_mime_type, money_already_lost, hint)
+    )
     latency_ms = int((time.perf_counter() - start) * 1000)
 
     return await _persist(
@@ -225,10 +248,12 @@ async def check_stream(
     client_id: Annotated[str | None, Form()] = None,
     store_text: Annotated[bool, Form()] = False,
     money_already_lost: Annotated[bool, Form()] = False,
+    lang: Annotated[str | None, Form()] = None,
     image: Annotated[UploadFile | None, File()] = None,
 ) -> StreamingResponse:
+    hint = _language_hint(lang)
     kind, image_bytes, image_mime_type = await _read_input(text, image)
-    graph_input = _graph_input(kind, text, image_bytes, image_mime_type, money_already_lost)
+    graph_input = _graph_input(kind, text, image_bytes, image_mime_type, money_already_lost, hint)
     # Everything that must outlive the request handler is captured here: the
     # generator below runs after this function has returned.
     checks = list(app.state.active_agents)

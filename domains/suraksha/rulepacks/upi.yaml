@@ -6,12 +6,30 @@
 # merchant-verification signal, so that exclusion is always trivially true and is
 # dropped rather than faked.
 #
-# Both groups in R001 are \b-anchored: "pin"/"पिन"/"get" are short enough to
-# otherwise match as a bare substring inside unrelated words (e.g. "spinning",
-# "forget") -- the same class of bug that caused R004's false positives on
-# ordinary SMS. R001 checks both word orders -- "PIN ... receive" and
+# Both groups in R001's universal condition are \b-anchored: "pin"/"पिन"/"get" are
+# short enough to otherwise match as a bare substring inside unrelated words (e.g.
+# "spinning", "forget") -- the same class of bug that caused R004's false positives
+# on ordinary SMS. R001 checks both word orders -- "PIN ... receive" and
 # "receive ... PIN" -- since real phrasing goes either way ("enter your PIN to
 # claim the refund" vs. "your refund is ready, enter your PIN").
+#
+# M7 language variants (ta / hi / roman). Read this before editing them:
+#  * Tamil and Devanagari words are bounded with \< and \> (see core/rules/engine.py),
+#    NOT \b: \b silently never matches after a word ending in a combining mark
+#    (matra, vowel sign, virama/pulli), which is most of them. Tamil is
+#    agglutinative -- suffixes attach to the stem ("பின்னை" = PIN + accusative) -- so
+#    some stems are deliberately matched as prefixes (leading \< only).
+#  * No variant has a "never share your PIN" negation guard, matching the English
+#    rule. Considered and rejected: a guard also suppresses scams that add "don't
+#    tell anyone" (a common secrecy tactic), proximity cannot tell the two apart,
+#    and this project weights a missed critical scam far above a false alarm. The
+#    cost is a known false positive on a legitimate warning that puts "PIN" within
+#    ~50 characters of "refund"/"receive" -- in every language, pinned in
+#    tests/test_rules_indic.py and recorded as docs/BUGS_FOUND.md bug 11.
+#  * Written conservatively and tested only against the sample sets in
+#    tests/test_rules_indic.py and evals/golden/suraksha_v1.jsonl. They have NOT
+#    been reviewed by native speakers; treat recall as unproven and expect
+#    misses on spelling variants. Report per-language, don't average it away.
 
 - id: R001_PIN_TO_RECEIVE
   severity: critical
@@ -22,6 +40,21 @@
     any:
       - text_matches: "\\b(pin|पिन)\\b.{0,40}\\b(receive|credit|refund|cashback|claim|collect|get)\\b"
       - text_matches: "\\b(receive|credit|refund|cashback|claim|collect|get)\\b.{0,40}\\b(pin|पिन)\\b"
+  variants:
+    hi:
+      any:
+        - text_matches: '\<पिन\>.{0,50}(रिफंड|कैशबैक|प्राप्त|पाने|मिलेगा|इनाम)'
+        - text_matches: '(रिफंड|कैशबैक|प्राप्त|पाने|मिलेगा|इनाम).{0,50}\<पिन\>'
+    ta:
+      any:
+        - text_matches: '\<(பின்|பின்னை)\>.{0,50}(ரீஃபண்ட்|ரிஃபண்ட்|கேஷ்பேக்|பெறு|பெற்|கிடைக்க|பரிசு|வெகுமதி)'
+        - text_matches: '(ரீஃபண்ட்|ரிஃபண்ட்|கேஷ்பேக்|பெறு|பெற்|கிடைக்க|பரிசு|வெகுமதி).{0,50}\<(பின்|பின்னை)\>'
+        - text_matches: '\<பெற\>.{0,50}\<(பின்|பின்னை)\>'
+        - text_matches: '\<(பின்|பின்னை)\>.{0,50}\<பெற\>'
+    roman:
+      any:
+        - text_matches: '\b(pin)\b.{0,50}\b(paane|pane|milega|milne|kidaikka|kidaikum|kidaikkum|varum|inaam|inam)\b'
+        - text_matches: '\b(paane|pane|milega|milne|kidaikka|kidaikum|kidaikkum|varum|inaam|inam)\b.{0,50}\b(pin)\b'
 
 - id: R002_SCREEN_SHARE
   severity: critical
@@ -31,3 +64,10 @@
   when:
     any:
       - text_contains_any: ["anydesk", "teamviewer", "quicksupport", "screen share"]
+  variants:
+    hi:
+      text_contains_any: ["स्क्रीन शेयर", "स्क्रीन-शेयर", "एनीडेस्क", "एनी डेस्क", "टीमव्यूअर", "टीम व्यूअर", "क्विकसपोर्ट", "क्विक सपोर्ट"]
+    ta:
+      text_contains_any: ["ஸ்கிரீன் ஷேர்", "ஸ்கிரீன்ஷேர்", "ஸ்கிரீன் பகிர்", "எனிடெஸ்க்", "எனி டெஸ்க்", "டீம்வியூவர்", "டீம் வியூவர்"]
+    roman:
+      text_contains_any: ["any desk", "team viewer", "screenshare", "screen-share", "quick support"]

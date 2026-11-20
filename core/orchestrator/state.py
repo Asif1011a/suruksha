@@ -34,6 +34,10 @@ class CaseState(TypedDict):
     trace_id: str
     raw_input: RawInput
     language: str
+    # The user's explicit language choice ("en" | "ta" | "hi"), overriding
+    # detection: detection will sometimes be wrong and the user knows better.
+    # None/absent = auto-detect.
+    language_hint: str | None
     extracted_text: str
     entities: Entities
     money_already_lost: bool

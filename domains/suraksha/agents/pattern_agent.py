@@ -22,6 +22,7 @@ from typing import Any, ClassVar
 from core.agents.base import Agent, AgentFinding, Evidence, Reason
 from core.guardrails.input_filters import redact
 from core.orchestrator.state import CaseState
+from domains.suraksha.agents._language import language_note
 from domains.suraksha.reason_codes import REASON_CODES
 
 logger = logging.getLogger(__name__)
@@ -182,7 +183,10 @@ class PatternAgent(Agent):
         start = time.perf_counter()
         text = state.get("extracted_text") or ""
         redacted_text = redact(text)
-        cache_key = hashlib.sha256(_normalize_for_cache(redacted_text).encode("utf-8")).hexdigest()
+        language = state.get("language") or "en"
+        # Language is part of the key: the same words can be classified under a
+        # different prompt addendum, and the cached finding must match it.
+        cache_key = hashlib.sha256(f"{language}\n{_normalize_for_cache(redacted_text)}".encode()).hexdigest()
 
         cached = self._cache_get(cache_key)
         if cached is not None:
@@ -208,7 +212,7 @@ class PatternAgent(Agent):
         # evals/run_evals.py::_RETRYABLE_ERROR_MARKERS).
         try:
             raw = await asyncio.wait_for(
-                self._model_caller(self._system_prompt, redacted_text), timeout=_MODEL_TIMEOUT_SECONDS
+                self._model_caller(self._system_prompt + language_note(language), redacted_text), timeout=_MODEL_TIMEOUT_SECONDS
             )
         except Exception as exc:  # noqa: BLE001 -- agents never raise
             return _unknown_finding(
