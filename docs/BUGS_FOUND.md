@@ -234,3 +234,48 @@ string silently overrode the documented default at all four call sites across
 default)` to `os.environ.get(key) or default`, which falls back on blank as well as
 on absent. Verified the fix resolves `/healthz` to `"status":"ok"` against both a
 fresh SQLite-backed and a fresh Postgres-backed setup.
+
+---
+
+### 10. A confident pattern-agent `suspicious` finding that a benign rules disagreement could never surface, at any confidence
+
+**Symptom:** a live message (a subscription-renewal scam with a suspicious link and
+manipulative framing) was classified `suspicious`/`0.85` by the pattern agent, but
+the rules agent found no match (`benign`/`1.0`, correctly — nothing in the message
+resembles any of the four existing rules) — and the fused verdict was `SAFE`.
+
+**Root cause:** not a borderline miscalibration but a structural gap in
+`core/orchestrator/aggregator.py::aggregate()`'s weighted-fusion arithmetic. A
+`rules: benign` finding's weight is discounted by `BENIGN_WEIGHT_MULTIPLIER` (`0.3`)
+but still counts toward the score's denominator (`0.5 × 0.3 = 0.15`); `pattern`'s
+weight is `0.3`. Worked out algebraically: even at `pattern` confidence `1.0` — the
+maximum possible — the score tops out at `(0.3 × 0.5 × 1.0) / (0.3 + 0.15) = 0.333`,
+still under the `0.35 CAUTION` threshold. **No confidence value the pattern agent
+could ever report crosses this line if the rules agent disagrees with `benign`.**
+This directly contradicted `BENIGN_WEIGHT_MULTIPLIER`'s own documented intent
+(`core/orchestrator/aggregator.py:30-38`, decision 6 in `DESIGN_DECISIONS.md`): "it
+just can no longer single-handedly cancel out suspicion another agent raised" — true
+for a `malicious` finding (signal value `1.0`), silently false for a `suspicious` one
+(signal value `0.5`), since nobody had worked the arithmetic through for that case.
+
+**How found:** live manual testing of the running app, together with the user —
+traced by hand once the observed `SAFE` verdict didn't match the pattern agent's own
+`0.85`-confidence classification of the same message. No existing test in
+`tests/test_aggregator.py` covered this exact agent-pairing shape (a solo non-rules
+suspicious finding against a confidently-benign rules finding), so nothing caught it
+automatically before this.
+
+**Fixed:** a new floor added to `aggregate()` — any non-`rules` agent (`pattern`,
+later `verification`) reporting `suspicious`/`malicious` at confidence `≥ 0.75`
+floors the verdict at `CAUTION`, mirroring the existing unanimous-suspicion floor
+(decision 5) rather than tuning `_CAUTION_SCORE_THRESHOLD` or
+`BENIGN_WEIGHT_MULTIPLIER` further — both alternatives were checked algebraically and
+either repeat a curve-fitting mistake decision 5 already rejected once, or don't
+actually close the gap at realistic confidence values. See `docs/DESIGN_DECISIONS.md`
+decision 14 for the full reasoning and the three rejected alternatives. Verified
+against the real observed findings for this exact message (`rules: benign/1.0`,
+`pattern: suspicious/0.85`) fed directly through the fixed `aggregate()`: now
+`CAUTION`, score `0.283`. The mock-eval baseline (`evals/results/baseline.json`) is
+unaffected — its stub always reports `suspicious` at a fixed confidence of `0.6`,
+below the new `0.75` floor — confirmed by re-running `python evals/run_evals.py` and
+diffing the table against the one committed in `README.md`: unchanged.

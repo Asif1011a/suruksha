@@ -183,3 +183,35 @@ def test_critical_override_unaffected_by_unanimous_suspicion_floor() -> None:
     assert verdict.level == "SCAM"
     assert verdict.score == 1.0
     assert verdict.driver == "rules"
+
+
+def test_solo_confident_pattern_suspicion_floors_at_caution() -> None:
+    # A confident rules "benign" (weight 0.5, discounted to 0.15) mathematically
+    # outweighs a solo pattern "suspicious" finding (weight 0.3) no matter how
+    # confident pattern is -- even at confidence 1.0 the weighted score alone
+    # tops out at 0.333, under the 0.35 CAUTION threshold. Without this floor,
+    # the pattern agent's entire purpose -- catching what the fixed rules miss --
+    # could be silently cancelled by rules finding nothing.
+    findings = [_finding("rules", "benign", 1.0), _finding("pattern", "suspicious", 0.85)]
+    verdict = aggregate(findings)
+    assert verdict.level == "CAUTION"
+    assert verdict.driver == "fusion"
+
+
+def test_solo_pattern_suspicion_below_floor_confidence_stays_safe() -> None:
+    # Just under the 0.75 floor confidence -- the floor must not fire, and the
+    # weighted math alone (score 0.233) stays well under 0.35, so this is a
+    # genuine SAFE, not an accidental near-miss of some other path.
+    findings = [_finding("rules", "benign", 1.0), _finding("pattern", "suspicious", 0.7)]
+    verdict = aggregate(findings)
+    assert verdict.level == "SAFE"
+    assert verdict.driver == "fusion"
+
+
+def test_solo_confident_verification_suspicion_floors_at_caution() -> None:
+    # Same shape as the pattern case, for the not-yet-built "verification" (M6)
+    # agent -- the floor is scoped to "any non-rules agent", not just pattern.
+    findings = [_finding("rules", "benign", 1.0), _finding("verification", "malicious", 0.8)]
+    verdict = aggregate(findings)
+    assert verdict.level == "CAUTION"
+    assert verdict.driver == "fusion"

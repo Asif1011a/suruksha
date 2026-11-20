@@ -42,6 +42,14 @@ _CRITICAL_CONFIDENCE_THRESHOLD = 0.95
 _SCAM_SCORE_THRESHOLD = 0.70
 _CAUTION_SCORE_THRESHOLD = 0.35
 
+# See the floor in aggregate() below (docs/DESIGN_DECISIONS.md decision 14): a
+# confident suspicious/malicious call from a non-rules agent can never cross
+# _CAUTION_SCORE_THRESHOLD on its own against a confident rules "benign" --
+# worked out algebraically, not just observed -- so this floor exists to
+# guarantee what BENIGN_WEIGHT_MULTIPLIER's own comment already claims but the
+# arithmetic alone can't deliver.
+_NON_RULES_SUSPICION_FLOOR_CONFIDENCE = 0.75
+
 
 def signal_value(signal: Signal) -> float:
     return _SIGNAL_VALUES[signal]
@@ -79,6 +87,26 @@ def aggregate(findings: list[AgentFinding]) -> Verdict:
     #     to avoid floor-CAUTION-ing a case where every agent was unknown.
     participating = [f for f in findings if f.signal != "unknown"]
     if participating and all(f.signal in ("suspicious", "malicious") for f in participating):
+        floor = "CAUTION"
+
+    # 2c. A confident suspicious/malicious call from an agent whose entire purpose is to
+    #     catch what the deterministic rules miss (pattern, and future verification)
+    #     must not be silently erased just because rules found nothing -- "benign" from
+    #     rules means "matched none of the known hardcoded patterns" (docs/CLAUDE.md),
+    #     not "verified safe." Scoped to non-rules agents only: rules' own "suspicious"
+    #     findings already cross the weighted-fusion threshold on their own strength
+    #     (rules carries the highest weight -- see test_r007_alone_yields_caution), so
+    #     this floor exists only because BENIGN_WEIGHT_MULTIPLIER cannot guarantee this
+    #     for a *different* agent's confident alarm: worked out algebraically, a solo
+    #     pattern finding can never cross 0.35 against a confident rules "benign", even
+    #     at confidence 1.0 -- (0.3*0.5*1.0)/(0.3+0.5*BENIGN_WEIGHT_MULTIPLIER) = 0.333.
+    #     See docs/DESIGN_DECISIONS.md decision 14.
+    if floor != "CAUTION" and any(
+        f.agent != "rules"
+        and f.signal in ("suspicious", "malicious")
+        and f.confidence >= _NON_RULES_SUSPICION_FLOOR_CONFIDENCE
+        for f in findings
+    ):
         floor = "CAUTION"
 
     # 3. Weighted fusion of the rest, normalized by the summed weight of the agents

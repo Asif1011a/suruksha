@@ -1,6 +1,6 @@
 # Design decisions
 
-Thirteen decisions that shaped this system, each with what was chosen, what the
+Fourteen decisions that shaped this system, each with what was chosen, what the
 alternatives were, and why the alternative was rejected. Every reference below is to
 real code, a real commit, or a real number produced by running this repo — nothing
 here is a general principle stated in the abstract.
@@ -361,3 +361,66 @@ The parts that genuinely benefit from real intelligence — novel phrasing, and
 (once M6 lands) checking a specific claim against retrieved regulatory guidance — are
 delegated to the best available model, with its mistakes bounded by the rules layer
 above it and measured by the eval harness below it, rather than trusted blindly.
+
+---
+
+## 14. A non-rules-agent suspicion floor, because `BENIGN_WEIGHT_MULTIPLIER` alone can't guarantee what it claims to
+
+**Chosen:** a third floor in `aggregate()`, checked after the unanimous-suspicion
+floor and before weighted fusion: if any non-`rules` agent (`pattern`, and later
+`verification`) reports `suspicious` or `malicious` at confidence `>= 0.75`, the
+verdict floors at `CAUTION` — even if the `rules` agent disagrees with `benign`.
+
+**The gap:** a live message (a subscription-renewal message with a suspicious link
+and manipulative framing) was classified `suspicious`/`0.85` by the pattern agent,
+`benign`/`1.0` by the rules agent (no known pattern matched — correctly; nothing
+here resembles `R001`/`R002`/`R004`/`R007`), and the fused verdict was `SAFE`. Working
+the arithmetic showed this isn't a borderline miss the way decision 5's `kyc_phishing`
+case was — it's structural. `rules: benign` costs `0.5 × BENIGN_WEIGHT_MULTIPLIER`
+(`0.15`) of weight but still counts toward the denominator; `pattern`'s weight is
+`0.3`. At `pattern` confidence `1.0` — the mathematical maximum — the score is
+`(0.3 × 0.5 × 1.0) / (0.3 + 0.15) = 0.333`, still under the `0.35 CAUTION` threshold.
+**No confidence value the pattern agent could ever report crosses this line if rules
+disagrees.** That directly contradicts decision 6's own stated intent for
+`BENIGN_WEIGHT_MULTIPLIER` — "it just can no longer single-handedly cancel out
+suspicion another agent raised" — which the arithmetic doesn't actually deliver for
+the `suspicious` signal value (`0.5`); it does hold for `malicious` (`1.0`), which is
+why this had gone unnoticed.
+
+**Alternatives, and why rejected:**
+- *Lower `_CAUTION_SCORE_THRESHOLD` globally* — decision 5 already rejected this move
+  once, for an analogous problem, as curve-fitting to a single case rather than fixing
+  the underlying property. Doing it again here would repeat exactly that mistake, and
+  would also loosen the bar for every other case in the system, not just this pairing.
+- *Lower `BENIGN_WEIGHT_MULTIPLIER` further* — worked the algebra: even at
+  `BENIGN_WEIGHT_MULTIPLIER = 0` (discarding rules' `benign` finding's weight
+  entirely), the score at `pattern` confidence `0.75` is exactly `0.35` — the boundary,
+  not a margin — and still fails to cover any real confidence below that. A smaller
+  multiplier shrinks the gap; it doesn't close it.
+- *Reweight agents (raise `pattern`'s `0.3`, lower `rules`' `0.5`)* — contradicts
+  decisions 1 and 2: rules is deterministic and auditable and is deliberately weighted
+  to dominate the LLM, which is exactly the property that makes the critical-rule
+  override (decision 3) meaningful in the first place.
+
+**Why this shape instead:** the unanimous-suspicion floor (decision 5) already
+established the precedent that some safety properties are structural claims, not
+threshold-tuning exercises — two agents agreeing is evidence regardless of the raw
+score. This is the same move for a narrower case: `rules: benign` means "matched none
+of the known hardcoded patterns" (`docs/CLAUDE.md`), not "verified safe" — the pattern
+agent's entire reason for existing (decision 13) is to catch exactly the cases rules
+structurally cannot. A confident non-rules finding therefore shouldn't be erasable by
+a rules agent whose `benign` signal was never a positive safety claim to begin with.
+Scoped specifically to non-`rules` agents: `rules`' own `suspicious` findings already
+cross the weighted-fusion threshold on their own weight (`test_r007_alone_yields_caution`
+pins this at score `0.375` for a lone `suspicious/0.75` rules finding), so this floor
+adds nothing there and would be redundant.
+
+The `0.75` confidence bar reuses `R007`'s own real confidence value, already a
+reference point elsewhere in this codebase for "a moderately strong signal, not
+noise." It is comfortably above the mock-eval harness's fixed stub confidence
+(`0.6`, `evals/run_evals.py::_make_mock_pattern_caller`), so this change is provably
+invisible to the committed CI baseline (`evals/results/baseline.json`) — verified by
+re-running `python evals/run_evals.py` and diffing the output table against the one
+committed in `README.md`: byte-identical. Its real effect is only measurable against
+`--live` runs or manual testing, the same limitation decision 12 already documents for
+this system's actual accuracy numbers.
