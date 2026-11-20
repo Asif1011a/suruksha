@@ -156,13 +156,19 @@ already had an unrelated project's Postgres container bound to host port
 container — `docker-compose.yml` itself is unchanged and correct for a real
 fresh clone with no such conflict.
 
-That verification predates M6. Migration `0002_corpus_chunks` (the pgvector
-`VECTOR(768)` column, the `vector` extension and the hnsw index) and the pgvector
-retrieval query are **not yet verified against a real Postgres**: Docker Desktop
-failed to start on the machine this was built on (a stale `dockerInference` socket
-file), so only the SQLite path — brute-force cosine, migration up *and* down — was
-exercised. Run `docker compose up -d` and `alembic upgrade head`, then
-`python -m suraksha ingest domains/suraksha/corpus`, to confirm it on your side.
+That verification predates M6. For M6, Docker Desktop would not start on the machine
+this was built on (a stale `dockerInference` socket file), so the pgvector path was
+verified against a **real PostgreSQL 16.2 with pgvector 0.6.2** (the binaries bundled
+in the `pgserver` wheel, run in WSL, connected over TCP with asyncpg) instead of the
+`pgvector/pgvector:pg16` image: 17/17 checks — the `vector` extension enabled by
+`init_models`, a `vector(768)` column via both `create_all` and migration `0002`, the
+hnsw cosine index, ingest of real `gemini-embedding-001` vectors through asyncpg,
+re-ingest replacing not duplicating, `<=>` retrieval scores matching brute-force
+cosine over the same stored vectors to within 5e-8, the relevance floor, and
+`alembic downgrade`/`upgrade` round-tripping. What that does **not** cover is
+`docker-compose.yml` itself and the exact image build (a different Postgres/pgvector
+patch version); run `docker compose up -d && alembic upgrade head` once Docker works
+to close that last gap.
 
 Either path also works with `python -m suraksha check "<message>"` directly, with
 no server running at all.
@@ -389,8 +395,9 @@ Stated plainly, not buried:
   ingested its citations are not authoritative, and its retrieval quality (and how
   often it correctly abstains) against a real corpus is unmeasured beyond the small
   placeholder-corpus score check described under the setup section. pgvector
-  retrieval on a real Postgres has not been verified in this environment (Docker
-  would not start); the SQLite path, the migration and all the logic are.
+  retrieval is verified on a real PostgreSQL 16.2 + pgvector 0.6.2 (see the Postgres
+  section), but not on the `docker-compose.yml` image itself (Docker would not start
+  here).
 - **Model calls are often slower than the agents' timeouts allow.** Timed with
   `gemini-3.5-flash-lite` on the free tier, one afternoon: calls took 1.1s, 7–11s, and
   once failed with a 503 "high demand" after 7.9s — against a 4.0s limit for the
