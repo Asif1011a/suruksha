@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from core.agents.base import is_failed
 from core.evals.metrics import EvalResult
 from core.vision.extract import PNG_MAGIC
 
@@ -63,7 +64,7 @@ async def run_case(graph: Any, case: dict) -> EvalResult:
     # verdict still floors to CAUTION per the aggregator's fail-safe, but that
     # floor must not be scored as a real classification. See
     # core/evals/metrics.py's module docstring for why this matters.
-    abstained = any(f.signal == "unknown" for f in result["findings"])
+    abstained = any(is_failed(f) for f in result["findings"])
     return EvalResult(
         case_id=case["id"],
         category=case["category"],

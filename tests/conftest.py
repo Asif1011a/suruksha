@@ -25,3 +25,35 @@ def make_case_state(text: str, *, money_already_lost: bool = False, verdict: dic
         "action_plan": None,
         "response": None,
     }
+
+
+# --- RAG test helpers (M6): no network, no key, deterministic -----------------
+
+import zlib
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from core.memory.models import EMBEDDING_DIM
+from core.memory.repo import init_models, make_engine, make_sessionmaker
+
+
+def hash_vector(text: str) -> list[float]:
+    """Deterministic bag-of-words embedding: each lowercased word bumps one of
+    EMBEDDING_DIM buckets. Texts sharing words have high cosine similarity,
+    unrelated texts have ~0 -- enough to exercise ranking and the relevance floor
+    for real, with no model."""
+    vec = [0.0] * EMBEDDING_DIM
+    for word in "".join(c.lower() if c.isalnum() else " " for c in text).split():
+        vec[zlib.crc32(word.encode("utf-8")) % EMBEDDING_DIM] += 1.0
+    return vec
+
+
+async def hash_embedder(texts: list[str], task_type: str) -> list[list[float]]:
+    return [hash_vector(t) for t in texts]
+
+
+async def make_test_sessionmaker() -> async_sessionmaker[AsyncSession]:
+    """A fresh in-memory SQLite DB with all tables created (incl. corpus_chunks)."""
+    engine = make_engine("sqlite+aiosqlite:///:memory:")
+    await init_models(engine)
+    return make_sessionmaker(engine)

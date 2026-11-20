@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from core.agents.base import AgentFinding, Signal
+from core.agents.base import AgentFinding, Signal, is_failed
 
 VerdictLevel = Literal["SCAM", "CAUTION", "SAFE"]
 
@@ -73,7 +73,9 @@ def aggregate(findings: list[AgentFinding]) -> Verdict:
     # 2. Fail-safe: if any agent errored, we cannot say SAFE. Independent of the score
     #    normalization below -- an unknown finding still floors the verdict even though
     #    it no longer contributes to (or dilutes) the weighted score itself.
-    floor: VerdictLevel = "CAUTION" if any(f.signal == "unknown" for f in findings) else "SAFE"
+    # (An agent that declared itself not-applicable is not a failure -- see
+    #  core/agents/base.py::NOT_APPLICABLE_PREFIX.)
+    floor: VerdictLevel = "CAUTION" if any(is_failed(f) for f in findings) else "SAFE"
 
     # 2b. Safety property, not a tuning constant: if every agent that actually
     #     returned a result (excluding "unknown") independently calls a message

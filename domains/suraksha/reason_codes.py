@@ -12,4 +12,8 @@ REASON_CODES: dict[str, str] = {
     "P004_REQUESTS_SENSITIVE_ACTION": "pattern.requests_sensitive_action",
     "P005_SUSPICIOUS_LINK_OR_CONTACT": "pattern.suspicious_link_or_contact",
     "P006_EMOTIONAL_MANIPULATION": "pattern.emotional_manipulation",
+    # Verification agent (M6): claims checked against the retrieved corpus.
+    "V010_CONTRADICTS_OFFICIAL_GUIDANCE": "verification.contradicts_guidance",
+    "V011_UNSUPPORTED_DEADLINE_OR_PENALTY": "verification.unsupported_deadline",
+    "V012_IMPERSONATES_OFFICIAL_BODY": "verification.impersonates_official_body",
 }

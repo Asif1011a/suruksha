@@ -34,6 +34,11 @@ class ActionPlanOut(BaseModel):
     checklist: list[str]
 
 
+class CitationOut(BaseModel):
+    source: str
+    url: str | None = None
+
+
 class CheckResponse(BaseModel):
     case_id: str
     trace_id: str
@@ -42,3 +47,4 @@ class CheckResponse(BaseModel):
     reasons: list[ReasonOut]
     action_plan: ActionPlanOut
     checks_run: list[str]
+    citations: list[CitationOut] = []

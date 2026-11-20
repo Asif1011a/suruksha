@@ -215,3 +215,39 @@ def test_solo_confident_verification_suspicion_floors_at_caution() -> None:
     verdict = aggregate(findings)
     assert verdict.level == "CAUTION"
     assert verdict.driver == "fusion"
+
+
+# --- not-applicable is not a failure (M6; DESIGN_DECISIONS decision 15) ------------
+
+NA = "not_applicable:no_grounding"
+
+
+def _na(agent: str = "verification") -> AgentFinding:
+    return AgentFinding(agent=agent, signal="unknown", confidence=0.0, reasons=[], evidence=[], latency_ms=1, error=NA)
+
+
+def test_a_not_applicable_agent_does_not_floor_a_clean_message_at_caution() -> None:
+    # The RAG agent finding nothing relevant in the corpus must not turn every
+    # ordinary message into CAUTION.
+    findings = [_finding("rules", "benign", 1.0), _finding("pattern", "benign", 0.9), _na()]
+    verdict = aggregate(findings)
+    assert verdict.level == "SAFE"
+
+
+def test_a_genuinely_failed_agent_still_floors_at_caution() -> None:
+    failed = AgentFinding("verification", "unknown", 0.0, [], [], 1, "TimeoutError: ")
+    findings = [_finding("rules", "benign", 1.0), _finding("pattern", "benign", 0.9), failed]
+    assert aggregate(findings).level == "CAUTION"
+
+
+def test_not_applicable_does_not_dilute_or_participate_in_the_score() -> None:
+    with_na = aggregate([_finding("rules", "suspicious", 0.75), _na()])
+    without = aggregate([_finding("rules", "suspicious", 0.75)])
+    assert with_na.score == without.score == 0.375
+    assert with_na.level == "CAUTION"
+
+
+def test_a_not_applicable_agent_does_not_break_unanimous_suspicion() -> None:
+    # rules + pattern both suspicious, verification not applicable => still unanimous.
+    findings = [_finding("rules", "suspicious", 0.05), _finding("pattern", "suspicious", 0.05), _na()]
+    assert aggregate(findings).level == "CAUTION"

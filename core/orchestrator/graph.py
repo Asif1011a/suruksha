@@ -21,7 +21,7 @@ from typing import Any
 
 from langgraph.graph import END, START, StateGraph
 
-from core.agents.base import Agent, AgentFinding, Reason
+from core.agents.base import Agent, AgentFinding, Reason, is_failed, is_not_applicable
 from core.guardrails.output_validator import validate
 from core.orchestrator.aggregator import aggregate
 from core.orchestrator.state import CaseState, Entities
@@ -36,7 +36,13 @@ from core.vision.extract import VisionCaller, extract
 # just silently vanished instead. Vision extraction (core/vision/extract.py)
 # runs inside the normalize node, before any agent node, so it isn't wrapped
 # by this constant at all -- its own _VISION_TIMEOUT_SECONDS is self-contained.
-_AGENT_TIMEOUT_SECONDS = 5.0
+#
+# Raised 5.0 -> 8.0 for M6: the verification agent makes two sequential network
+# calls (embed the message, then generate), with its own inner budget of 6.5s
+# (domains/suraksha/agents/verification_agent.py::_TOTAL_TIMEOUT_SECONDS). The
+# pattern agent's inner 4.0s is unchanged; the worst case a user waits only
+# grows when verification is registered AND genuinely slow.
+_AGENT_TIMEOUT_SECONDS = 8.0
 
 _DEFAULT_ENTITIES: Entities = {
     "urls": [],
@@ -62,6 +68,10 @@ class DomainConfig:
     # rather than crashing.
     vision_system_prompt: str | None
     vision_unreadable_reason: Reason
+    # Async source of the urls actually present in the ingested RAG corpus --
+    # the second allowlist the output validator applies to citations only.
+    # None = no corpus: any citation carrying a url fails validation.
+    citation_urls: Callable[[], Coroutine[Any, Any, set[str]]] | None = None
 
 
 async def ingest_node(state: CaseState) -> dict:
@@ -187,6 +197,7 @@ def _resolve(key: str, params: dict, translations: dict, language: str) -> str:
 def make_respond_node(config: DomainConfig) -> Callable[[CaseState], Coroutine[Any, Any, dict]]:
     allowed_urls = {c["url"] for c in config.official_channels.values() if c.get("url")}
     allowed_phones = {c["phone"] for c in config.official_channels.values() if c.get("phone")}
+    allowed_names = {c["name"] for c in config.official_channels.values() if c.get("name")}
 
     async def node(state: CaseState) -> dict:
         language = state.get("language") or "en"
@@ -207,7 +218,7 @@ def make_respond_node(config: DomainConfig) -> Callable[[CaseState], Coroutine[A
         # agents (see domains/suraksha/register.py::select_agents) never appear
         # here, so a rules-only response is never presented as if the full
         # pipeline ran.
-        checks_run = sorted({finding.agent for finding in state["findings"]})
+        checks_run = sorted({finding.agent for finding in state["findings"] if not is_not_applicable(finding)})
 
         # A CAUTION verdict with an empty reasons list would otherwise pair a
         # warning icon with "Some red flags were found" (verdict.caution) even
@@ -219,10 +230,26 @@ def make_respond_node(config: DomainConfig) -> Callable[[CaseState], Coroutine[A
         # else that lands on CAUTION with no reasons gets a strictly weaker,
         # honest fallback instead of the (false) "some red flags were found" copy.
         if verdict["level"] == "CAUTION" and not reasons:
-            has_unknown = any(f.signal == "unknown" for f in state["findings"])
+            has_unknown = any(is_failed(f) for f in state["findings"])
             verdict_message_key = "verdict.caution_check_incomplete" if has_unknown else "verdict.caution_unspecified"
         else:
             verdict_message_key = f"verdict.{verdict['level'].lower()}"
+
+        # Citations: only evidence flagged citable (RAG corpus documents), deduped.
+        # The field stays named `url` -- the validator's invariant is "no
+        # unvalidated URL reaches a user", not "check fields called url". Under
+        # "citations" it checks against a second allowlist: the urls actually
+        # present in the ingested corpus (config.citation_urls), never against
+        # the reporting-channel list, so a corpus URL can't pass as a channel.
+        citations: list[dict] = []
+        for finding in state["findings"]:
+            for ev in finding.evidence:
+                entry = {"source": ev.source, "url": ev.url}
+                if ev.citable and entry not in citations:
+                    citations.append(entry)
+        citation_urls: set[str] = set()
+        if any(c["url"] for c in citations) and config.citation_urls is not None:
+            citation_urls = await config.citation_urls()
 
         response = {
             "verdict": {"level": verdict["level"], "score": verdict["score"]},
@@ -230,9 +257,12 @@ def make_respond_node(config: DomainConfig) -> Callable[[CaseState], Coroutine[A
             "reasons": reasons,
             "action_plan": {**action_plan, "checklist": resolved_checklist},
             "checks_run": checks_run,
+            "citations": citations,
         }
 
-        if not validate(response, allowed_urls, allowed_phones):
+        if not validate(
+            response, allowed_urls, allowed_phones, citation_urls=citation_urls, allowed_names=allowed_names
+        ):
             response = config.static_fallback
 
         return {"response": response}

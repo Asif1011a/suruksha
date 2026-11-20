@@ -7,13 +7,18 @@ import os
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
 from core.agents import registry
 from core.agents.base import Agent, Reason
 from core.llm_provider import check_model_availability
 from core.orchestrator.graph import DomainConfig, build_graph
+from core.rag.embedding import embedding_configured
+from core.rag.retrieve import corpus_size, corpus_urls
 from domains.suraksha.agents.pattern_agent import DEFAULT_MODEL_NAME, PatternAgent
 from domains.suraksha.agents.reporting_agent import route
 from domains.suraksha.agents.rules_agent import RulesAgent
+from domains.suraksha.agents.verification_agent import VerificationAgent
 from domains.suraksha.constants import OFFICIAL_CHANNELS, STATIC_FALLBACK_RESPONSE
 
 logger = logging.getLogger(__name__)
@@ -47,7 +52,9 @@ def llm_available() -> bool:
     return bool(os.environ.get("MODEL_API_KEY"))
 
 
-def build_domain_config(vision_enabled: bool | None = None) -> DomainConfig:
+def build_domain_config(
+    vision_enabled: bool | None = None, sessionmaker: async_sessionmaker[AsyncSession] | None = None
+) -> DomainConfig:
     if vision_enabled is None:
         # Standalone/test callers that don't care about the live model check
         # (e.g. build_graph(agents, build_domain_config()) with a manually
@@ -62,6 +69,7 @@ def build_domain_config(vision_enabled: bool | None = None) -> DomainConfig:
         static_fallback=STATIC_FALLBACK_RESPONSE,
         vision_system_prompt=_load_vision_prompt() if vision_enabled else None,
         vision_unreadable_reason=_VISION_UNREADABLE_REASON,
+        citation_urls=(lambda: corpus_urls(sessionmaker)) if sessionmaker is not None else None,
     )
 
 
@@ -110,9 +118,13 @@ class SurakshaGraph(NamedTuple):
     # live check below found the specific MODEL_NAME unreachable. Exposed via
     # GET /healthz so a degraded startup is diagnosable, not just visible.
     degraded_reason: str | None
+    # A graph of the rules agent alone (microseconds, no model): lets the API's
+    # streaming endpoint surface a critical-rule SCAM immediately instead of
+    # after the slowest model call. None only when constructed by hand in tests.
+    rules_graph: Any = None
 
 
-async def build_suraksha_graph() -> SurakshaGraph:
+async def build_suraksha_graph(sessionmaker: async_sessionmaker[AsyncSession] | None = None) -> SurakshaGraph:
     """Same unavailable-at-startup vs failed-at-runtime split as
     select_agents(), extended one level deeper: a *present* MODEL_API_KEY is
     no longer taken on faith. A live, one-time check (core/llm_provider.py)
@@ -142,15 +154,34 @@ async def build_suraksha_graph() -> SurakshaGraph:
             agents = [a for a in agents if a.name != "pattern"]
             logger.warning("suraksha: %s -- pattern agent (LLM) and vision extraction not available", reason)
 
+    # The verification (RAG) agent is a third, strictly optional capability:
+    # registered only when the LLM stack is healthy (pattern survived the
+    # live check above), an embedding model is configured, AND the corpus is
+    # non-empty. Anything less and it is simply absent -- never a registered
+    # agent that returns "unknown" for every request. Needs a DB handle,
+    # which is why this function now optionally takes the app's sessionmaker.
+    if sessionmaker is not None and any(a.name == "pattern" for a in agents) and embedding_configured():
+        try:
+            size = await corpus_size(sessionmaker)
+        except Exception as exc:  # noqa: BLE001 -- a DB hiccup must not take the whole app down
+            logger.warning("suraksha: could not read the RAG corpus (%s: %s) -- verification agent not registered", type(exc).__name__, exc)
+            size = 0
+        if size > 0:
+            agents.append(VerificationAgent(sessionmaker))
+        else:
+            logger.warning("suraksha: corpus is empty -- verification agent not registered (run `python -m suraksha ingest <dir>`)")
+
     for agent in agents:
         registry.register(agent)
 
     vision_enabled = any(a.name == "pattern" for a in agents)
-    config = build_domain_config(vision_enabled)
+    config = build_domain_config(vision_enabled, sessionmaker)
     graph = build_graph(agents, config)
+    rules_graph = build_graph([RulesAgent()], config)
     return SurakshaGraph(
         graph=graph,
         active_agents=[a.name for a in agents],
         vision_available=vision_enabled,
         degraded_reason=degraded_reason,
+        rules_graph=rules_graph,
     )

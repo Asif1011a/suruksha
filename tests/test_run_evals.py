@@ -16,6 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.agents.base import AgentFinding, Signal
+from core.evals.metrics import EvalResult
 from evals import run_evals
 
 _TINY_BACKOFF = 0.01
@@ -277,3 +278,116 @@ async def test_run_live_eval_no_limit_processes_everything(tmp_path) -> None:
 
     assert graph.call_count == 2
     assert [r.case_id for r in results] == ["c1", "c2"]
+
+
+# --- abstention errors are recorded, cached, grouped and counted -------------
+
+_404 = "ClientError: 404 NOT_FOUND. models/gemini-1.5-flash is not found"
+
+
+def test_looks_like_retryable_failure_true_on_503_overload() -> None:
+    # Observed live: "503 UNAVAILABLE ... experiencing high demand" -- transient
+    # server overload, not quota; it matched no marker and abstained permanently.
+    findings = [_finding("pattern", "unknown", error="ServerError 503 UNAVAILABLE. high demand")]
+    assert run_evals._looks_like_retryable_failure(findings) is True
+
+
+@pytest.mark.asyncio
+async def test_run_case_live_records_the_error_on_abstention() -> None:
+    graph = _FakeGraph([_response("CAUTION", [_finding("pattern", "unknown", error=_404)])])
+    result = await run_evals._run_case_live(graph, CASE, max_retries=3, base_backoff=_TINY_BACKOFF)
+    assert graph.call_count == 1  # a 404 is permanent: not retried
+    assert result.abstained is True
+    assert result.error == f"pattern: {_404}"
+
+
+@pytest.mark.asyncio
+async def test_run_case_live_answered_case_has_no_error() -> None:
+    graph = _FakeGraph([_response("SAFE", [_finding("pattern", "benign")])])
+    result = await run_evals._run_case_live(graph, CASE, max_retries=3, base_backoff=_TINY_BACKOFF)
+    assert result.error is None
+
+
+@pytest.mark.asyncio
+async def test_not_applicable_finding_is_not_an_abstention() -> None:
+    # The RAG verification agent declaring itself not-applicable is not a failure.
+    na = _finding("verification", "unknown", error="not_applicable:no_grounding")
+    graph = _FakeGraph([_response("SAFE", [_finding("pattern", "benign"), na])])
+    result = await run_evals._run_case_live(graph, CASE, max_retries=3, base_backoff=_TINY_BACKOFF)
+    assert result.abstained is False
+    assert result.error is None
+
+
+@pytest.mark.asyncio
+async def test_cache_entry_records_error_and_it_survives_a_rerun(tmp_path) -> None:
+    cache_path = tmp_path / ".live_cache.json"
+    graph = _FakeGraph([_response("CAUTION", [_finding("pattern", "unknown", error=_404)])])
+    await run_evals._run_live_eval(graph, [CASE], model_name="m", use_cache=True, cache_path=cache_path, delay=0.0)
+
+    entry = next(iter(json.loads(cache_path.read_text(encoding="utf-8")).values()))
+    assert entry["abstained"] is True
+    assert entry["error"] == f"pattern: {_404}"
+
+    # Re-run with a graph that would raise if called: served from cache, error intact.
+    results = await run_evals._run_live_eval(
+        _FakeGraph([]), [CASE], model_name="m", use_cache=True, cache_path=cache_path, delay=0.0
+    )
+    assert results[0].abstained is True
+    assert results[0].error == f"pattern: {_404}"
+
+
+@pytest.mark.asyncio
+async def test_old_cache_entry_without_an_error_is_reported_as_such(tmp_path) -> None:
+    cache_path = tmp_path / ".live_cache.json"
+    key = run_evals._case_cache_key(CASE, "m")
+    run_evals._save_live_cache(
+        cache_path, {key: {"verdict_level": "CAUTION", "latency_ms": 4010, "abstained": True}}  # pre-fix format
+    )
+    results = await run_evals._run_live_eval(
+        _FakeGraph([]), [CASE], model_name="m", use_cache=True, cache_path=cache_path, delay=0.0
+    )
+    assert results[0].error == run_evals._NO_ERROR_RECORDED
+
+
+@pytest.mark.asyncio
+async def test_retry_abstained_recalls_a_cached_failure_but_not_a_cached_answer(tmp_path) -> None:
+    cache_path = tmp_path / ".live_cache.json"
+    cases = [_case("fail"), _case("ok")]
+    first = _FakeGraph(
+        [
+            _response("CAUTION", [_finding("pattern", "unknown", error=_404)]),
+            _response("SAFE", [_finding("pattern", "benign")]),
+        ]
+    )
+    await run_evals._run_live_eval(first, cases, model_name="m", use_cache=True, cache_path=cache_path, delay=0.0)
+
+    # The cause is fixed: only the abstained case is re-called (one queued response).
+    second = _FakeGraph([_response("SCAM", [_finding("pattern", "malicious")])])
+    results = await run_evals._run_live_eval(
+        second, cases, model_name="m", use_cache=True, cache_path=cache_path, delay=0.0, retry_abstained=True
+    )
+    assert second.call_count == 1
+    assert [r.verdict_level for r in results] == ["SCAM", "SAFE"]
+    assert results[0].abstained is False
+
+
+def test_abstention_causes_are_grouped_and_counted_most_common_first() -> None:
+    def res(cid: str, abstained: bool, error: str | None) -> EvalResult:
+        return EvalResult(case_id=cid, category="c", true_label="scam", verdict_level="CAUTION",
+                          latency_ms=1, abstained=abstained, error=error)
+
+    causes = run_evals._abstention_causes(
+        [res("1", True, "pattern: A"), res("2", True, "pattern: B"), res("3", True, "pattern: A"),
+         res("4", False, None), res("5", True, None)]
+    )
+    # most common first; ties alphabetical
+    assert list(causes.items()) == [("pattern: A", 2), (run_evals._NO_ERROR_RECORDED, 1), ("pattern: B", 1)]
+
+
+def test_abstention_causes_print_after_the_table(capsys) -> None:
+    run_evals._print_abstention_causes({"pattern: ClientError: 404": 10})
+    out = capsys.readouterr().out
+    assert "abstention causes" in out
+    assert "10x  pattern: ClientError: 404" in out
+    run_evals._print_abstention_causes({})
+    assert capsys.readouterr().out == ""

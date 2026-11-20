@@ -12,6 +12,10 @@
     "pattern.suspicious_link_or_contact": "This message asks you to click an unfamiliar link or call an unfamiliar number.",
     "pattern.emotional_manipulation": "This message uses fear, guilt, or excitement to pressure a quick response instead of careful judgment.",
 
+    "verification.contradicts_guidance": "This message describes something that official guidance says genuine banks and government agencies do not do.",
+    "verification.unsupported_deadline": "This message threatens a deadline or penalty that the official guidance we checked does not support.",
+    "verification.impersonates_official_body": "This message speaks for an official body in a way that official guidance says that body does not.",
+
     "vision.image_unreadable": "We couldn't read the image you provided. Try a clearer screenshot, or paste the message text directly instead.",
 
     "verdict.scam": "This looks like a scam.",

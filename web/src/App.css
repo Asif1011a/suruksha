@@ -326,3 +326,51 @@ h2 {
 a {
   color: var(--accent);
 }
+
+/* Streamed progress of the individual checks. State is always spelled out in
+   words (see PROGRESS_STATUS_TEXT in App.jsx) -- the styling below is only
+   reinforcement, never the sole signal. */
+.progress {
+  list-style: none;
+  margin: 1rem 0;
+  padding: 0;
+}
+
+.progress li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--border);
+  border-left-width: 4px;
+  border-radius: 6px;
+  margin-bottom: 0.4rem;
+  background: var(--card-bg);
+}
+
+.progress-state {
+  color: var(--muted);
+  text-align: right;
+}
+
+.progress-done {
+  border-left-style: solid;
+}
+
+.progress-running {
+  border-left-style: dashed;
+}
+
+.progress-failed {
+  border-left-style: double;
+}
+
+.confirming {
+  color: var(--muted);
+  font-style: italic;
+  margin: 0.25rem 0 0.75rem;
+}
+
+.citations {
+  padding-left: 1.25rem;
+}

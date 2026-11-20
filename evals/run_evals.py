@@ -60,7 +60,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from core import (
     config as _dotenv,  # noqa: F401 -- loads .env before anything below reads os.environ
 )
-from core.agents.base import Agent
+from core.agents.base import Agent, is_failed
 from core.evals.harness import (
     load_golden_cases,
     raw_input_for,
@@ -111,7 +111,20 @@ _LIVE_CACHE_PATH = _RESULTS_DIR / ".live_cache.json"
 # text at all. Without treating that as retryable, exactly the cases this
 # retry loop exists for -- rate-limited ones -- never matched the markers
 # below and abstained permanently after one attempt.
-_RETRYABLE_ERROR_MARKERS = ("429", "RESOURCE_EXHAUSTED", "rate limit", "quota", "TimeoutError")
+# 503/UNAVAILABLE ("This model is currently experiencing high demand") is a
+# server-side overload, transient by definition -- observed live against the
+# Gemini API; it is not a quota error and previously matched none of these, so
+# it abstained permanently after one attempt.
+_RETRYABLE_ERROR_MARKERS = (
+    "429",
+    "RESOURCE_EXHAUSTED",
+    "rate limit",
+    "quota",
+    "TimeoutError",
+    "503",
+    "UNAVAILABLE",
+    "high demand",
+)
 
 
 # A signal-aware stand-in for the real pattern agent: keyword markers grouped by
@@ -241,6 +254,16 @@ def _save_live_cache(path: Path, cache: dict[str, dict]) -> None:
     path.write_text(json.dumps(cache, indent=2, sort_keys=True), encoding="utf-8")
 
 
+_NO_ERROR_RECORDED = "(error not recorded -- cache entry predates error recording)"
+
+
+def _failure_summary(findings: list) -> str | None:
+    """"agent: error" for every agent that genuinely failed (not merely
+    not-applicable), or None if none did."""
+    parts = [f"{f.agent}: {f.error or 'no error string'}" for f in findings if is_failed(f)]
+    return "; ".join(parts) if parts else None
+
+
 def _looks_like_retryable_failure(findings: list) -> bool:
     return any(
         f.signal == "unknown" and f.error and any(marker in f.error for marker in _RETRYABLE_ERROR_MARKERS)
@@ -281,7 +304,7 @@ async def _run_case_live(graph: Any, case: dict, *, max_retries: int, base_backo
             backoff_ms += int(backoff * 1000)
             attempt += 1
             continue
-        abstained = any(f.signal == "unknown" for f in findings)
+        abstained = any(is_failed(f) for f in findings)
         return EvalResult(
             case_id=case["id"],
             category=case["category"],
@@ -290,6 +313,7 @@ async def _run_case_live(graph: Any, case: dict, *, max_retries: int, base_backo
             latency_ms=latency_ms,
             abstained=abstained,
             backoff_ms=backoff_ms,
+            error=_failure_summary(findings),
         )
 
 
@@ -304,6 +328,7 @@ async def _run_live_eval(
     limit: int | None = None,
     max_retries: int = 3,
     base_backoff: float = 5.0,
+    retry_abstained: bool = False,
 ) -> list[EvalResult]:
     """limit caps how many *uncached* cases actually make a live call in this
     invocation -- cached cases are free (already answered) and don't count
@@ -318,7 +343,11 @@ async def _run_live_eval(
     live_calls = 0
     for case in cases:
         key = _case_cache_key(case, model_name)
-        if use_cache and key in cache:
+        # A cached *abstention* is a recorded failure, not an answer: with
+        # --retry-abstained it is re-called (use once the cause -- bad model
+        # name, outage -- is fixed); otherwise it is reported, with its recorded
+        # error, rather than silently re-spending quota on the same failure.
+        if use_cache and key in cache and not (retry_abstained and cache[key]["abstained"]):
             cached = cache[key]
             results.append(
                 EvalResult(
@@ -328,6 +357,7 @@ async def _run_live_eval(
                     verdict_level=cached["verdict_level"],
                     latency_ms=cached["latency_ms"],
                     abstained=cached["abstained"],
+                    error=(cached.get("error") or _NO_ERROR_RECORDED) if cached["abstained"] else None,
                 )
             )
             cache_hits += 1
@@ -344,6 +374,7 @@ async def _run_live_eval(
                 "verdict_level": result.verdict_level,
                 "latency_ms": result.latency_ms,
                 "abstained": result.abstained,
+                "error": result.error,
             }
             # Saved after every case, not just at the end -- quota already
             # spent on a case survives a crash or Ctrl-C partway through.
@@ -380,6 +411,24 @@ def _to_jsonable(m: Metrics) -> dict:
 
 def _fmt(v: float | None) -> str:
     return f"{v:.2f}" if isinstance(v, float) else "n/a"
+
+
+def _abstention_causes(results: list[EvalResult]) -> dict[str, int]:
+    """Distinct abstention errors -> how many cases hit each, most common first."""
+    counts: dict[str, int] = {}
+    for r in results:
+        if r.abstained:
+            key = (r.error or _NO_ERROR_RECORDED)[:300]
+            counts[key] = counts.get(key, 0) + 1
+    return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def _print_abstention_causes(causes: dict[str, int]) -> None:
+    if not causes:
+        return
+    print("\nabstention causes (distinct errors, grouped and counted):")
+    for error, n in causes.items():
+        print(f"  {n}x  {error}")
 
 
 def _print_table(
@@ -534,6 +583,12 @@ def main(argv: list[str] | None = None) -> int:
         "as anything -- re-run (same MODEL_NAME) daily to keep filling the cache under a tight quota "
         "(ignored under --mock-llm)",
     )
+    parser.add_argument(
+        "--retry-abstained",
+        action="store_true",
+        help="re-call cached cases that previously abstained (a recorded failure, not an answer) instead of "
+        "reporting them from the cache -- use after fixing the cause (ignored under --mock-llm)",
+    )
     args = parser.parse_args(argv)
     if not 0.0 <= args.mock_error_rate <= 1.0:
         raise SystemExit("--mock-error-rate must be between 0.0 and 1.0")
@@ -545,7 +600,7 @@ def main(argv: list[str] | None = None) -> int:
     cases = load_golden_cases(args.golden)
     graph = _build_eval_graph(live=args.live, mock_error_rate=args.mock_error_rate)
     if args.live:
-        model_name = os.environ.get("MODEL_NAME", DEFAULT_MODEL_NAME)
+        model_name = os.environ.get("MODEL_NAME") or DEFAULT_MODEL_NAME  # `or`: blank .env value (bug 9)
         results = asyncio.run(
             _run_live_eval(
                 graph,
@@ -555,6 +610,7 @@ def main(argv: list[str] | None = None) -> int:
                 cache_path=_LIVE_CACHE_PATH,
                 delay=args.delay,
                 limit=args.limit,
+                retry_abstained=args.retry_abstained,
             )
         )
     else:
@@ -568,6 +624,8 @@ def main(argv: list[str] | None = None) -> int:
     cases_retried = sum(1 for r in results if r.backoff_ms > 0)
 
     _print_table(overall, by_category, p95, fn_rate, total_backoff_ms=total_backoff_ms, cases_retried=cases_retried)
+    abstention_causes = _abstention_causes(results)
+    _print_abstention_causes(abstention_causes)
 
     mode_label = "live" if args.live else "mock-llm"
     git_sha = _git_sha()
@@ -590,6 +648,8 @@ def main(argv: list[str] | None = None) -> int:
         # p95_latency_ms above by construction -- see EvalResult.backoff_ms.
         "total_backoff_ms": total_backoff_ms,
         "cases_retried": cases_retried,
+        # {error string: number of cases}; empty when nothing abstained.
+        "abstention_errors": abstention_causes,
     }
 
     out_path = args.out

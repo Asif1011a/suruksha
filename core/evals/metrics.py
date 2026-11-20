@@ -47,6 +47,11 @@ class EvalResult:
     # Kept separate from latency_ms so p95 latency measures the model, not
     # how long a rate-limited run sat waiting between attempts.
     backoff_ms: int = 0
+    # Why this case abstained, as "agent: error" (joined with "; " if several
+    # agents failed). None for answered cases. Recorded so a fully-abstained run
+    # can be diagnosed (quota vs. 404 model vs. 503 overload vs. bad key vs.
+    # timeout) from the results/cache alone, without re-spending quota.
+    error: str | None = None
 
     @property
     def predicted(self) -> str:

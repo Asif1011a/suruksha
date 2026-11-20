@@ -34,7 +34,12 @@ function ReasonsList({ reasons }) {
   );
 }
 
-const CHECK_LABELS = { rules: "rule-based detection", pattern: "AI pattern analysis", vision: "screenshot reading" };
+const CHECK_LABELS = {
+  rules: "rule-based detection",
+  pattern: "AI pattern analysis",
+  verification: "official-guidance check",
+  vision: "screenshot reading",
+};
 
 function ChecksRunNote({ checksRun }) {
   const ran = checksRun.map((c) => CHECK_LABELS[c] ?? c);
@@ -44,6 +49,33 @@ function ChecksRunNote({ checksRun }) {
       Checks run: {ran.length ? ran.join(", ") : "none"}
       {patternMissing && " -- AI pattern analysis was not available for this check, rule-based detection only."}
     </p>
+  );
+}
+
+// Status is always written out as words -- never just a colour or an icon.
+const PROGRESS_STATUS_TEXT = {
+  running: "checking...",
+  done: "done",
+  failed: "couldn't complete",
+  skipped: "not needed for this message",
+};
+
+// What someone sees while the slower (model-backed) checks run, so a 5-8
+// second wait is never a blank screen. Rule-based detection finishes in
+// milliseconds; the rest show as "checking..." until their own event arrives.
+function CheckProgress({ checks, done }) {
+  return (
+    <ol className="progress" role="status" aria-live="polite" aria-label="Progress of the checks">
+      {checks.map((name) => {
+        const state = done[name] ?? "running";
+        return (
+          <li key={name} className={`progress-${state}`}>
+            <span className="progress-name">{CHECK_LABELS[name] ?? name}</span>
+            <span className="progress-state">{PROGRESS_STATUS_TEXT[state]}</span>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -69,15 +101,35 @@ function Channel({ channel, heading }) {
   );
 }
 
+function Citations({ citations }) {
+  if (!citations?.length) return null;
+  return (
+    <>
+      <h2>Sources checked</h2>
+      <ul className="citations">
+        {citations.map((c) => (
+          <li key={`${c.source}|${c.url ?? ""}`}>
+            {c.url ? (
+              <a href={c.url} target="_blank" rel="noreferrer">
+                {c.source}
+              </a>
+            ) : (
+              c.source
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 const ACCEPTED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
-// Generous headroom above the backend's own worst case: vision extraction's
-// timeout is 4s (core/vision/extract.py::_VISION_TIMEOUT_SECONDS) plus the
-// graph's per-agent timeout is 5s (core/orchestrator/graph.py::_AGENT_TIMEOUT_SECONDS)
-// -- ~9s worst case server-side for an image check, text-only is faster. 25s
-// leaves real margin for network latency without leaving a hung request
-// spinning indefinitely.
-const REQUEST_TIMEOUT_MS = 25000;
+// Server-side worst case is now ~8s per agent (core/orchestrator/graph.py::
+// _AGENT_TIMEOUT_SECONDS) plus vision extraction's own 4s for an image. The
+// streamed progress list means this wait is never blank, but a request that
+// hangs past this still has to end with a plain-language error, not spin.
+const REQUEST_TIMEOUT_MS = 30000;
 
 function ImagePicker({ imageFile, onPick, onClear, fileInputRef }) {
   // Object URLs are created exactly once per file (not on every render, which
@@ -122,6 +174,27 @@ function ImagePicker({ imageFile, onPick, onClear, fileInputRef }) {
   );
 }
 
+// Reads a newline-delimited-JSON response body, calling onEvent(obj) for each
+// complete line as it arrives -- the whole point of /v1/check/stream.
+async function readNdjson(response, onEvent) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let newline;
+    while ((newline = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      if (line) onEvent(JSON.parse(line));
+    }
+  }
+  const tail = buffer.trim();
+  if (tail) onEvent(JSON.parse(tail));
+}
+
 export default function App() {
   const [text, setText] = useState("");
   const [moneyLost, setMoneyLost] = useState(false);
@@ -129,6 +202,10 @@ export default function App() {
   const [visionAvailable, setVisionAvailable] = useState(false);
   const [status, setStatus] = useState("idle"); // idle | loading | done | error
   const [result, setResult] = useState(null);
+  // Streaming state: which checks exist, how each is going, and -- only when a
+  // critical rule fired -- an unsoftenable SCAM verdict shown before the rest finish.
+  const [progress, setProgress] = useState({ checks: [], done: {} });
+  const [provisional, setProvisional] = useState(null);
   const [error, setError] = useState(null);
   const fileInputRef = useRef(null);
 
@@ -173,6 +250,9 @@ export default function App() {
     if (!text.trim() && !imageFile) return;
     setStatus("loading");
     setError(null);
+    setResult(null);
+    setProvisional(null);
+    setProgress({ checks: [], done: {} });
 
     // No client-side timeout before this meant a hung backend (dead network,
     // a live LLM call stuck past its own server-side timeout) left the button
@@ -187,7 +267,7 @@ export default function App() {
       formData.append("money_already_lost", moneyLost ? "true" : "false");
       if (imageFile) formData.append("image", imageFile);
 
-      const response = await fetch("/v1/check", { method: "POST", body: formData, signal: controller.signal });
+      const response = await fetch("/v1/check/stream", { method: "POST", body: formData, signal: controller.signal });
       if (!response.ok) {
         // The backend's own 4xx responses always carry a plain-language
         // "detail" (missing input, oversized image, wrong image type, vision
@@ -199,8 +279,24 @@ export default function App() {
         const body = await response.json().catch(() => null);
         throw new Error(body?.detail || "Something went wrong checking this message. Please try again in a moment.");
       }
-      const data = await response.json();
-      setResult(data);
+
+      let final = null;
+      await readNdjson(response, (ev) => {
+        if (ev.event === "started") {
+          setProgress({ checks: ev.checks, done: {} });
+        } else if (ev.event === "check_done") {
+          setProgress((p) => ({ ...p, done: { ...p.done, [ev.name]: ev.status } }));
+        } else if (ev.event === "provisional") {
+          setProvisional(ev.result);
+        } else if (ev.event === "final") {
+          final = ev.result;
+        } else if (ev.event === "error") {
+          throw new Error(ev.detail || "Something went wrong. Please try again.");
+        }
+      });
+      if (!final) throw new Error("The check ended before it finished. Please try again.");
+      setResult(final);
+      setProvisional(null);
       setStatus("done");
     } catch (err) {
       if (err.name === "AbortError") {
@@ -213,6 +309,7 @@ export default function App() {
       } else {
         setError(err.message || "Something went wrong. Please try again.");
       }
+      setProvisional(null);
       setStatus("error");
     } finally {
       clearTimeout(timeoutId);
@@ -257,6 +354,20 @@ export default function App() {
         </p>
       )}
 
+      {status === "loading" && (
+        <section className="result" aria-live="polite">
+          {provisional && (
+            <>
+              <VerdictCard verdict={provisional.verdict} message={provisional.verdict_message} />
+              <p className="confirming">Confirming with the remaining checks...</p>
+              <h2>Why</h2>
+              <ReasonsList reasons={provisional.reasons} />
+            </>
+          )}
+          {progress.checks.length > 0 && <CheckProgress checks={progress.checks} done={progress.done} />}
+        </section>
+      )}
+
       {status === "done" && result && (
         <section className="result" aria-live="polite">
           <VerdictCard verdict={result.verdict} message={result.verdict_message} />
@@ -264,6 +375,8 @@ export default function App() {
 
           <h2>Why</h2>
           <ReasonsList reasons={result.reasons} />
+
+          <Citations citations={result.citations} />
 
           {(result.action_plan.primary || result.action_plan.secondary) && (
             <>

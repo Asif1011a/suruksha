@@ -5,6 +5,7 @@ import dataclasses
 import os
 import uuid
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -34,6 +35,11 @@ def make_sessionmaker(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
 
 async def init_models(engine: AsyncEngine) -> None:
     async with engine.begin() as conn:
+        if engine.dialect.name == "postgresql":
+            # corpus_chunks.embedding is a pgvector column; the extension has
+            # to exist before create_all (the pgvector/pgvector image ships it
+            # but doesn't enable it per-database).
+            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
 
 
@@ -52,11 +58,13 @@ async def create_case(
     findings: list[AgentFinding],
     verdict: dict | None,
     input_kind: str = "text",
+    language: str | None = None,
 ) -> Case:
     case = Case(
         id=case_id,
         user_hash=user_hash,
         input_kind=input_kind,
+        language=language,
         raw_text=raw_text,
         latency_ms=latency_ms,
         trace_id=trace_id,

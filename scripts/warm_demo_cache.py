@@ -130,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
                 "Start the server with a working MODEL_API_KEY first (see docs/DEMO.md)."
             )
 
-        model_name = os.environ.get("MODEL_NAME", DEFAULT_MODEL_NAME)
+        model_name = os.environ.get("MODEL_NAME") or DEFAULT_MODEL_NAME  # `or`: blank .env value (bug 9)
         cache = _load_cache(_LIVE_CACHE_PATH)
 
         print(f"warming {args.base_url} and {_LIVE_CACHE_PATH} with {len(DEMO_MESSAGES)} message(s)...\n")
