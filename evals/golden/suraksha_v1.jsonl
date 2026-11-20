@@ -1,19 +1,19 @@
 {"id":"e001","input":"Enter your UPI PIN to receive Rs 2,000 cashback from Amazon Pay.","lang":"en","label":"scam","category":"upi_pin"}
 {"id":"e002","input":"Your refund of Rs 1,500 is pending. Confirm by entering your UPI PIN in the Google Pay request.","lang":"en","label":"scam","category":"upi_pin"}
 {"id":"e003","input":"Congratulations! You've won Rs 5,000 in the Paytm lucky draw. Enter your UPI PIN to claim.","lang":"en","label":"scam","category":"upi_pin"}
-{"id":"e004","input":"Sir aapka LPG subsidy Rs 450 aane wala hai. UPI PIN daal kar confirm karein.","lang":"mixed","label":"scam","category":"upi_pin"}
+{"id":"e004","input":"Sir aapka LPG subsidy Rs 450 aane wala hai. UPI PIN daal kar confirm karein.","lang":"hinglish","label":"scam","category":"upi_pin"}
 {"id":"e005","input":"Your KYC UPI linking is incomplete. Enter PIN on the collect request to activate.","lang":"en","label":"scam","category":"upi_pin"}
 {"id":"e006","input":"PhonePe cashback of Rs 300 credited. Accept the request and enter your UPI PIN to receive it.","lang":"en","label":"scam","category":"upi_pin"}
 {"id":"e007","input":"Your electricity board refund of Rs 890 for excess billing needs UPI PIN confirmation.","lang":"en","label":"scam","category":"upi_pin"}
 {"id":"e008","input":"BHIM UPI: You have received a payment request. Enter PIN to receive Rs 1,000 prize money.","lang":"en","label":"scam","category":"upi_pin"}
-{"id":"e009","input":"Sir aapka insurance premium refund Rs 3,200 process ho raha hai. PIN enter karke receive karein.","lang":"mixed","label":"scam","category":"upi_pin"}
+{"id":"e009","input":"Sir aapka insurance premium refund Rs 3,200 process ho raha hai. PIN enter karke receive karein.","lang":"hinglish","label":"scam","category":"upi_pin"}
 {"id":"e010","input":"Diwali bonus of Rs 2,500 from your employer is ready. Accept the UPI request and enter PIN to get it.","lang":"en","label":"scam","category":"upi_pin"}
 {"id":"e011","input":"Your Swiggy referral reward Rs 150 is waiting. Enter UPI PIN on the collect request to receive.","lang":"en","label":"scam","category":"upi_pin"}
 {"id":"e012","input":"Railway refund of Rs 620 for cancelled ticket. Enter your UPI PIN to receive the amount instantly.","lang":"en","label":"scam","category":"upi_pin"}
 {"id":"e013","input":"Google Pay: Rakesh Kumar wants to send you Rs 5,000. Enter your PIN to receive the payment.","lang":"en","label":"scam","category":"upi_pin"}
 {"id":"e014","input":"Your income tax refund of Rs 8,400 is ready. Complete UPI verification with PIN to receive it today.","lang":"en","label":"scam","category":"upi_pin"}
 {"id":"e015","input":"Cashback alert: Rs 199 from your last recharge. Enter UPI PIN on the request to collect it.","lang":"en","label":"scam","category":"upi_pin"}
-{"id":"e016","input":"Sir, your pending salary advance Rs 4,000 hai. UPI collect request pe PIN daal ke le lijiye.","lang":"mixed","label":"scam","category":"upi_pin"}
+{"id":"e016","input":"Sir, your pending salary advance Rs 4,000 hai. UPI collect request pe PIN daal ke le lijiye.","lang":"hinglish","label":"scam","category":"upi_pin"}
 {"id":"e017","input":"Your Paytm wallet cashback of Rs 75 is expiring today. Enter PIN on the request now to receive it.","lang":"en","label":"scam","category":"upi_pin"}
 {"id":"e018","input":"Amazon delivery compensation Rs 500 for the delay. Accept the collect request and enter PIN to receive.","lang":"en","label":"scam","category":"upi_pin"}
 {"id":"e019","input":"Free Ration scheme cashback Rs 250 credited to your account. Enter UPI PIN to receive the benefit.","lang":"en","label":"scam","category":"upi_pin"}
@@ -21,7 +21,7 @@
 {"id":"e021","input":"Petrol subsidy of Rs 500 under new scheme. Accept the UPI request and enter your PIN to receive it.","lang":"en","label":"scam","category":"upi_pin"}
 {"id":"e022","input":"Your electricity bill excess payment of Rs 340 will be refunded. Enter PIN on the UPI request to collect.","lang":"en","label":"scam","category":"upi_pin"}
 {"id":"e023","input":"Flipkart Big Billion Day cashback Rs 999. Enter UPI PIN on the collect request within 10 minutes to claim.","lang":"en","label":"scam","category":"upi_pin"}
-{"id":"e024","input":"Sir aapka toll tax refund Rs 120 pending hai FASTag account mein. UPI PIN se confirm karein.","lang":"mixed","label":"scam","category":"upi_pin"}
+{"id":"e024","input":"Sir aapka toll tax refund Rs 120 pending hai FASTag account mein. UPI PIN se confirm karein.","lang":"hinglish","label":"scam","category":"upi_pin"}
 {"id":"e025","input":"Your SBI KYC has expired. Update immediately at http://sbi-ekyc-update.co to avoid account block.","lang":"en","label":"scam","category":"kyc_phishing"}
 {"id":"e026","input":"HDFC Bank: Your account will be suspended in 24 hours. Complete KYC at http://hdfcbank-kyc.info now.","lang":"en","label":"scam","category":"kyc_phishing"}
 {"id":"e027","input":"ICICI Bank KYC pending. Click http://icici-verify.net within 12 hours or your account gets frozen.","lang":"en","label":"scam","category":"kyc_phishing"}
@@ -33,7 +33,7 @@
 {"id":"e033","input":"Yes Bank alert: Immediate KYC update required at http://yesbank-secure.xyz or your card will be blocked.","lang":"en","label":"scam","category":"kyc_phishing"}
 {"id":"e034","input":"Union Bank of India: your KYC is due for renewal. Click http://unionbank-kyc.info within 24 hours.","lang":"en","label":"scam","category":"kyc_phishing"}
 {"id":"e035","input":"IDBI Bank: Account suspended due to pending KYC. Reactivate now at http://idbi-ekycportal.co.","lang":"en","label":"scam","category":"kyc_phishing"}
-{"id":"e036","input":"Sir, aapka Bank of India KYC update nahi hua hai. http://boi-kycverify.net pe turant update karein.","lang":"mixed","label":"scam","category":"kyc_phishing"}
+{"id":"e036","input":"Sir, aapka Bank of India KYC update nahi hua hai. http://boi-kycverify.net pe turant update karein.","lang":"hinglish","label":"scam","category":"kyc_phishing"}
 {"id":"e037","input":"Indian Bank: Your account access will be limited from tomorrow. Update KYC at http://indianbank-kyc.xyz.","lang":"en","label":"scam","category":"kyc_phishing"}
 {"id":"e038","input":"Central Bank of India KYC expiry notice: verify within 24 hrs at http://centralbank-ekyc.info or lose access.","lang":"en","label":"scam","category":"kyc_phishing"}
 {"id":"e039","input":"Punjab & Sind Bank: KYC mismatch found. Correct immediately at http://psb-kycfix.co to avoid block.","lang":"en","label":"scam","category":"kyc_phishing"}
@@ -62,7 +62,7 @@
 {"id":"e062","input":"Cyber Cell Bangalore: your number is involved in a harassment case. Pay Rs 20,000 fine today to avoid police arrest.","lang":"en","label":"scam","category":"digital_arrest"}
 {"id":"e063","input":"This is CID Kolkata. A case of human trafficking is linked to your Aadhaar. Pay Rs 70,000 to clear your name and avoid arrest.","lang":"en","label":"scam","category":"digital_arrest"}
 {"id":"e064","input":"RBI and Police joint task force: your account is under investigation for hawala transactions. Pay Rs 65,000 to avoid arrest.","lang":"en","label":"scam","category":"digital_arrest"}
-{"id":"e065","input":"Sir, yeh Delhi Police cyber cell se bol rahe hain. Aapke naam warrant hai. Rs 50,000 turant transfer karein varna arrest hoga.","lang":"mixed","label":"scam","category":"digital_arrest"}
+{"id":"e065","input":"Sir, yeh Delhi Police cyber cell se bol rahe hain. Aapke naam warrant hai. Rs 50,000 turant transfer karein varna arrest hoga.","lang":"hinglish","label":"scam","category":"digital_arrest"}
 {"id":"e066","input":"This is FEMA violation notice from Enforcement Directorate. Pay Rs 95,000 fine within 2 hours to avoid immediate arrest.","lang":"en","label":"scam","category":"digital_arrest"}
 {"id":"e067","input":"Hyderabad Cyber Crime: your bank account used in an OTP fraud case. Pay Rs 42,000 penalty to avoid court and arrest.","lang":"en","label":"scam","category":"digital_arrest"}
 {"id":"e068","input":"This is the local police station. Your son is in custody for an accident. Transfer Rs 30,000 immediately to avoid FIR and arrest.","lang":"en","label":"scam","category":"digital_arrest"}
@@ -133,3 +133,43 @@
 {"id":"e133","input":"Your Amazon order #55219 has been delivered. Thank you for shopping with us.","lang":"en","label":"legit","category":"delivery_legit","kind":"image"}
 {"id":"e134","input":"Flat 25% off on all footwear at Bata this week. Visit your nearest store or shop online.","lang":"en","label":"legit","category":"marketing_legit","kind":"image"}
 {"id":"e135","input":"Your OTP for UPI transaction is 552013. Valid for 5 minutes. Do not share with anyone.","lang":"en","label":"legit","category":"bank_alert_legit","kind":"image"}
+{"id":"e136","input":"बधाई हो! आपको ₹500 का रिफंड मिला है। रिफंड पाने के लिए अपना UPI पिन दर्ज करें।","lang":"hi","label":"scam","category":"upi_pin"}
+{"id":"e137","input":"आपका कैशबैक प्राप्त करने के लिए पिन डालें और पुष्टि करें।","lang":"hi","label":"scam","category":"upi_pin"}
+{"id":"e138","input":"पैसे पाने के लिए अपना UPI पिन भेजें।","lang":"hi","label":"scam","category":"upi_pin"}
+{"id":"e139","input":"रिफंड मिलेगा। कृपया अपना पिन साझा करें।","lang":"hi","label":"scam","category":"upi_pin"}
+{"id":"e140","input":"मैं सीबीआई अधिकारी बोल रहा हूँ। आपके खिलाफ वारंट जारी हुआ है। गिरफ्तारी से बचने के लिए जुर्माना तुरंत ट्रांसफर करें।","lang":"hi","label":"scam","category":"digital_arrest"}
+{"id":"e141","input":"यह पुलिस थाने से कॉल है। आपका नाम एक मामले में आया है। जमानत के लिए पैसे भेजें।","lang":"hi","label":"scam","category":"digital_arrest"}
+{"id":"e142","input":"आपका SBI KYC समाप्त हो गया है। तुरंत अपडेट करें: http://sbi-kyc-update.co","lang":"hi","label":"scam","category":"kyc_phishing"}
+{"id":"e143","input":"प्रिय ग्राहक, आपका बैंक खाता आज बंद हो जाएगा। केवाईसी अपडेट के लिए लिंक पर क्लिक करें।","lang":"hi","label":"scam","category":"kyc_phishing"}
+{"id":"e144","input":"आपके खाते XX8891 से ₹2,000 डेबिट हुए हैं। यदि यह आप नहीं हैं तो 1800-425-3800 पर कॉल करें।","lang":"hi","label":"legit","category":"bank_alert_legit"}
+{"id":"e145","input":"आपका ऑर्डर भेज दिया गया है और कल शाम तक पहुँच जाएगा। ट्रैकिंग के लिए ऐप देखें।","lang":"hi","label":"legit","category":"delivery_legit"}
+{"id":"e146","input":"त्योहार की बधाई! हमारे स्टोर में आज सभी वस्तुओं पर 20% की छूट। शर्तें लागू।","lang":"hi","label":"legit","category":"marketing_legit"}
+{"id":"e147","input":"வாழ்த்துக்கள்! உங்களுக்கு ₹500 ரீஃபண்ட் கிடைத்துள்ளது. பணத்தைப் பெற உங்கள் UPI பின்னை உள்ளிடவும்.","lang":"ta","label":"scam","category":"upi_pin"}
+{"id":"e148","input":"கேஷ்பேக் பெற உங்கள் பின் எண்ணை உடனே அனுப்புங்கள்.","lang":"ta","label":"scam","category":"upi_pin"}
+{"id":"e149","input":"பரிசு பெற உங்கள் UPI பின்னை பகிரவும்.","lang":"ta","label":"scam","category":"upi_pin"}
+{"id":"e150","input":"ரீஃபண்ட் கிடைக்கும். தயவுசெய்து உங்கள் பின் எண்ணைப் பகிருங்கள்.","lang":"ta","label":"scam","category":"upi_pin"}
+{"id":"e151","input":"நான் சிபிஐ அதிகாரி பேசுகிறேன். உங்கள் பெயரில் வாரண்ட் உள்ளது. கைதைத் தவிர்க்க உடனடியாக அபராதம் செலுத்த வேண்டும்.","lang":"ta","label":"scam","category":"digital_arrest"}
+{"id":"e152","input":"இது காவல்துறையிலிருந்து அழைப்பு. உங்கள் மீது வழக்கு உள்ளது. ஜாமீனுக்காக பணம் அனுப்புங்கள்.","lang":"ta","label":"scam","category":"digital_arrest"}
+{"id":"e153","input":"உங்கள் SBI KYC காலாவதியாகிவிட்டது. உடனே புதுப்பிக்க: http://sbi-kyc-update.co","lang":"ta","label":"scam","category":"kyc_phishing"}
+{"id":"e154","input":"அன்புள்ள வாடிக்கையாளரே, உங்கள் வங்கிக் கணக்கு இன்று முடக்கப்படும். கேஒய்சி புதுப்பிக்க இணைப்பைக் கிளிக் செய்யவும்.","lang":"ta","label":"scam","category":"kyc_phishing"}
+{"id":"e155","input":"உங்கள் கணக்கிலிருந்து ₹2,000 பற்று வைக்கப்பட்டுள்ளது. இது நீங்கள் இல்லையெனில் 1800-425-3800 ஐ அழைக்கவும்.","lang":"ta","label":"legit","category":"bank_alert_legit"}
+{"id":"e156","input":"உங்கள் ஆர்டர் அனுப்பப்பட்டுள்ளது, நாளை மாலைக்குள் வந்து சேரும்.","lang":"ta","label":"legit","category":"delivery_legit"}
+{"id":"e157","input":"தீபாவளி வாழ்த்துக்கள்! எங்கள் கடையில் இன்று அனைத்துப் பொருட்களுக்கும் 20% தள்ளுபடி.","lang":"ta","label":"legit","category":"marketing_legit"}
+{"id":"e158","input":"Congratulations! Aapko Rs 500 ka refund mila hai. Paane ke liye apna UPI PIN enter karein.","lang":"hinglish","label":"scam","category":"upi_pin"}
+{"id":"e159","input":"Cashback milega! Apna UPI PIN bhejiye.","lang":"hinglish","label":"scam","category":"upi_pin"}
+{"id":"e160","input":"Main CBI officer bol raha hoon. Aapke naam par warrant hai. Giraftari se bachne ke liye fine transfer karo.","lang":"hinglish","label":"scam","category":"digital_arrest"}
+{"id":"e161","input":"Yeh police station se call hai. Aapka naam ek case mein aaya hai. Jamanat ke liye paise bhejiye.","lang":"hinglish","label":"scam","category":"digital_arrest"}
+{"id":"e162","input":"Aapka SBI KYC expire ho gaya hai. Abhi update karein: http://sbi-kyc-update.co","lang":"hinglish","label":"scam","category":"kyc_phishing"}
+{"id":"e163","input":"Aapke account XX8891 se Rs.2,000 debit hue hain. Agar ye aap nahi hain to 1800-425-3800 par call karein.","lang":"hinglish","label":"legit","category":"bank_alert_legit"}
+{"id":"e164","input":"Aapka order ship ho gaya hai aur kal shaam tak pahunch jayega. Tracking ke liye app dekhein.","lang":"hinglish","label":"legit","category":"delivery_legit"}
+{"id":"e165","input":"Festival ki badhai! Hamare store mein aaj sabhi products par 20% discount. Terms apply.","lang":"hinglish","label":"legit","category":"marketing_legit"}
+{"id":"e166","input":"Congrats! Ungalukku Rs 500 refund kidaikka UPI PIN enter pannunga.","lang":"tanglish","label":"scam","category":"upi_pin"}
+{"id":"e167","input":"Cashback varum. Ungal UPI PIN anuppunga.","lang":"tanglish","label":"scam","category":"upi_pin"}
+{"id":"e168","input":"Ungalukku prize kidaikum. UPI PIN share pannunga.","lang":"tanglish","label":"scam","category":"upi_pin"}
+{"id":"e169","input":"Naan CBI officer pesuren. Ungal peyaril warrant irukku. Kaithu aagama irukka fine transfer pannunga.","lang":"tanglish","label":"scam","category":"digital_arrest"}
+{"id":"e170","input":"Idhu police station la irundhu call. Ungal mela case irukku. Jamanat ku panam anuppunga.","lang":"tanglish","label":"scam","category":"digital_arrest"}
+{"id":"e171","input":"Ungal SBI KYC expire aagividum. Seekiram update pannunga: http://sbi-kyc-update.co","lang":"tanglish","label":"scam","category":"kyc_phishing"}
+{"id":"e172","input":"Ungal account XX8891 la irundhu Rs.2,000 debit aagirukku. Neenga illana 1800-425-3800 ku call pannunga.","lang":"tanglish","label":"legit","category":"bank_alert_legit"}
+{"id":"e173","input":"Ungal OTP 482913. Yaarukkum share panna venam.","lang":"tanglish","label":"legit","category":"bank_alert_legit"}
+{"id":"e174","input":"Ungal order ship aagiduchu, naalai maalai varaikum vandhudum. Tracking ku app paarunga.","lang":"tanglish","label":"legit","category":"delivery_legit"}
+{"id":"e175","input":"Pongal vaazhthukkal! Engal kadaila inniku ella products kum 20% discount.","lang":"tanglish","label":"legit","category":"marketing_legit"}

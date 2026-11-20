@@ -52,6 +52,10 @@ class EvalResult:
     # can be diagnosed (quota vs. 404 model vs. 503 overload vs. bad key vs.
     # timeout) from the results/cache alone, without re-spending quota.
     error: str | None = None
+    # The golden case's language tag ("en", "ta", "hi", "hinglish", "tanglish").
+    # Lets results be reported per language as well as per category: an aggregate
+    # that hides a 0% Tamil recall is worse than useless.
+    lang: str = "en"
 
     @property
     def predicted(self) -> str:
@@ -126,6 +130,21 @@ def compute_category_metrics(results: list[EvalResult]) -> dict[str, Metrics]:
     for r in results:
         by_category.setdefault(r.category, []).append(r)
     return {category: compute_metrics(category, rs) for category, rs in by_category.items()}
+
+
+def compute_language_metrics(results: list[EvalResult]) -> dict[str, Metrics]:
+    by_lang: dict[str, list[EvalResult]] = {}
+    for r in results:
+        by_lang.setdefault(r.lang, []).append(r)
+    return {lang: compute_metrics(lang, rs) for lang, rs in by_lang.items()}
+
+
+def language_false_negative_rates(results: list[EvalResult]) -> dict[str, float | None]:
+    """Per-language false-negative rate (excluding abstained cases)."""
+    by_lang: dict[str, list[EvalResult]] = {}
+    for r in results:
+        by_lang.setdefault(r.lang, []).append(r)
+    return {lang: false_negative_rate(rs) for lang, rs in by_lang.items()}
 
 
 def false_negative_rate(results: list[EvalResult]) -> float | None:

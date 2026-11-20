@@ -70,8 +70,10 @@ from core.evals.metrics import (
     EvalResult,
     Metrics,
     compute_category_metrics,
+    compute_language_metrics,
     compute_metrics,
     false_negative_rate,
+    language_false_negative_rates,
     p95_latency_ms,
 )
 from core.orchestrator.graph import build_graph
@@ -314,6 +316,7 @@ async def _run_case_live(graph: Any, case: dict, *, max_retries: int, base_backo
             abstained=abstained,
             backoff_ms=backoff_ms,
             error=_failure_summary(findings),
+            lang=case.get("lang", "en"),
         )
 
 
@@ -358,6 +361,7 @@ async def _run_live_eval(
                     latency_ms=cached["latency_ms"],
                     abstained=cached["abstained"],
                     error=(cached.get("error") or _NO_ERROR_RECORDED) if cached["abstained"] else None,
+                    lang=case.get("lang", "en"),
                 )
             )
             cache_hits += 1
@@ -431,22 +435,16 @@ def _print_abstention_causes(causes: dict[str, int]) -> None:
         print(f"  {n}x  {error}")
 
 
-def _print_table(
-    overall: Metrics,
-    by_category: dict[str, Metrics],
-    p95: float,
-    fn_rate: float | None,
-    *,
-    total_backoff_ms: int = 0,
-    cases_retried: int = 0,
-) -> None:
-    widths = [22, 5, 6, 8, 10, 8, 6, 7]
-    columns = ["category", "n", "abst", "abst%", "precision", "recall", "f1", "cost"]
-    header = "".join(c.ljust(w) for c, w in zip(columns, widths))
+_WIDTHS = [22, 5, 6, 8, 10, 8, 6, 7]
+
+
+def _print_group_table(first_column: str, groups: dict[str, Metrics], overall: Metrics, order: list[str]) -> None:
+    columns = [first_column, "n", "abst", "abst%", "precision", "recall", "f1", "cost"]
+    header = "".join(c.ljust(w) for c, w in zip(columns, _WIDTHS))
     print(header)
     print("-" * len(header))
-    for name in sorted(by_category):
-        m = by_category[name]
+    for name in order:
+        m = groups[name]
         row = [
             name,
             str(m.n),
@@ -457,7 +455,7 @@ def _print_table(
             _fmt(m.f1),
             f"{m.weighted_cost:.1f}",
         ]
-        print("".join(str(v).ljust(w) for v, w in zip(row, widths)))
+        print("".join(str(v).ljust(w) for v, w in zip(row, _WIDTHS)))
     print("-" * len(header))
     row = [
         "overall",
@@ -469,7 +467,32 @@ def _print_table(
         _fmt(overall.f1),
         f"{overall.weighted_cost:.1f}",
     ]
-    print("".join(str(v).ljust(w) for v, w in zip(row, widths)))
+    print("".join(str(v).ljust(w) for v, w in zip(row, _WIDTHS)))
+
+
+# English first, then the rest alphabetically, so the baseline row is always on top.
+def _language_order(by_language: dict[str, Metrics]) -> list[str]:
+    return sorted(by_language, key=lambda lang: (lang != "en", lang))
+
+
+def _print_table(
+    overall: Metrics,
+    by_category: dict[str, Metrics],
+    p95: float,
+    fn_rate: float | None,
+    *,
+    total_backoff_ms: int = 0,
+    cases_retried: int = 0,
+    by_language: dict[str, Metrics] | None = None,
+    language_fn_rates: dict[str, float | None] | None = None,
+) -> None:
+    _print_group_table("category", by_category, overall, sorted(by_category))
+    if by_language and len(by_language) > 1:
+        print("\nper language (an aggregate can hide a 0% recall in one of these):")
+        _print_group_table("language", by_language, overall, _language_order(by_language))
+        if language_fn_rates:
+            rates = ", ".join(f"{lang} {_fmt(language_fn_rates[lang])}" for lang in _language_order(by_language))
+            print(f"false-negative rate by language: {rates}")
     print()
     print(f"false-negative rate: {_fmt(fn_rate)}  (excludes abstained cases)")
     print(f"p95 latency: {p95:.0f}ms  (model call time only -- excludes retry backoff, see below)")
@@ -491,6 +514,8 @@ def _markdown_table(
     mode_label: str,
     git_sha: str,
     mock_error_rate: float | None,
+    by_language: dict[str, Metrics] | None = None,
+    language_fn_rates: dict[str, float | None] | None = None,
 ) -> str:
     rate_note = f" (error rate {mock_error_rate:.2f})" if mock_error_rate is not None else ""
     summary = (
@@ -517,6 +542,21 @@ def _markdown_table(
     lines.append(
         f"False-negative rate: **{_fmt(fn_rate)}** (excludes abstained cases). p95 latency: **{p95:.0f}ms**."
     )
+    if by_language and len(by_language) > 1:
+        lines += [
+            "",
+            "Per language (same 175 cases, grouped by the language tag instead of the category):",
+            "",
+            "| language | n | abstained | precision | recall | f1 | false-negative rate |",
+            "|---|---|---|---|---|---|---|",
+        ]
+        for lang in _language_order(by_language):
+            m = by_language[lang]
+            fnr = _fmt((language_fn_rates or {}).get(lang))
+            lines.append(
+                f"| {lang} | {m.n} | {m.abstained} ({_fmt(m.abstain_rate)}) | {_fmt(m.precision)} | "
+                f"{_fmt(m.recall)} | {_fmt(m.f1)} | {fnr} |"
+            )
     if overall.abstained:
         lines.append(
             f"\n**{overall.abstained}/{overall.n} case(s) abstained** (an agent returned `signal=\"unknown\"` -- "
@@ -618,12 +658,23 @@ def main(argv: list[str] | None = None) -> int:
 
     overall = compute_metrics("overall", results)
     by_category = compute_category_metrics(results)
+    by_language = compute_language_metrics(results)
+    language_fn_rates = language_false_negative_rates(results)
     p95 = p95_latency_ms(results)
     fn_rate = false_negative_rate(results)
     total_backoff_ms = sum(r.backoff_ms for r in results)
     cases_retried = sum(1 for r in results if r.backoff_ms > 0)
 
-    _print_table(overall, by_category, p95, fn_rate, total_backoff_ms=total_backoff_ms, cases_retried=cases_retried)
+    _print_table(
+        overall,
+        by_category,
+        p95,
+        fn_rate,
+        total_backoff_ms=total_backoff_ms,
+        cases_retried=cases_retried,
+        by_language=by_language,
+        language_fn_rates=language_fn_rates,
+    )
     abstention_causes = _abstention_causes(results)
     _print_abstention_causes(abstention_causes)
 
@@ -632,7 +683,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.update_readme:
         mock_error_rate = None if args.live else args.mock_error_rate
-        _update_readme(_markdown_table(overall, by_category, p95, fn_rate, mode_label, git_sha, mock_error_rate))
+        _update_readme(
+            _markdown_table(
+                overall, by_category, p95, fn_rate, mode_label, git_sha, mock_error_rate, by_language, language_fn_rates
+            )
+        )
 
     payload = {
         "git_sha": git_sha,
@@ -642,6 +697,10 @@ def main(argv: list[str] | None = None) -> int:
         "n_cases": len(results),
         "overall": _to_jsonable(overall),
         "categories": {name: _to_jsonable(m) for name, m in by_category.items()},
+        "languages": {
+            lang: {**_to_jsonable(m), "false_negative_rate": language_fn_rates[lang]}
+            for lang, m in by_language.items()
+        },
         "p95_latency_ms": p95,
         "false_negative_rate": fn_rate,
         # 0 for --mock-llm (no retries there at all). Excluded from

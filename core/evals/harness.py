@@ -72,6 +72,7 @@ async def run_case(graph: Any, case: dict) -> EvalResult:
         verdict_level=result["response"]["verdict"]["level"],
         latency_ms=latency_ms,
         abstained=abstained,
+        lang=case.get("lang", "en"),
     )
 
 
