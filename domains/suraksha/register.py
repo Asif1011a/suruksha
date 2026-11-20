@@ -173,6 +173,7 @@ async def build_suraksha_graph(sessionmaker: async_sessionmaker[AsyncSession] | 
             size = 0
         if size > 0:
             agents.append(VerificationAgent(sessionmaker))
+            logger.warning("suraksha: verification agent registered (%d corpus chunk(s)) -- active agents = %s", size, [a.name for a in agents])
         else:
             logger.warning("suraksha: corpus is empty -- verification agent not registered (run `python -m suraksha ingest <dir>`)")
 

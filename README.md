@@ -205,10 +205,13 @@ before trusting a citation. On SQLite retrieval is brute-force cosine in Python;
 on Postgres it uses pgvector (`<=>`, hnsw index from migration `0002`).
 
 Quota: ingestion makes one batched embedding request per document, and each
-*uncached* check makes one embedding request plus one extra model call. Google's
-docs say limits are per model and per project but do not say whether embedding
-requests share a free-tier daily quota with text generation — check your own usage
-before ingesting a large corpus or demoing with this on.
+*uncached* check makes one embedding request plus, when the message is relevant to
+the corpus, one extra model call. Google's docs say limits are per model and per
+project but don't say whether embedding requests share the free-tier daily quota with
+text generation. Observed on this project's key: with the **generation** quota fully
+exhausted (a 429 naming `generate_content_free_tier_requests`, limit 20/day, per
+model), embedding requests kept succeeding — so they are metered separately, though
+that is an observation, not a documented guarantee.
 
 ### Web UI (optional)
 
@@ -231,6 +234,19 @@ Choosing a language changes the *output* language and can only **add** rule
 coverage, never remove it — a Hindi scam with "Tamil" selected is still caught
 (this was a real bug, found by driving the UI: `docs/BUGS_FOUND.md` bug 12).
 Reporting-channel names, phone numbers and URLs are never translated.
+
+Verified live (real `gemini-embedding-001` embeddings and a real model, a throwaway
+database): the verification agent registers and appears in `/healthz`; a Hindi PIN
+scam was grounded against the *English* placeholder guidance, produced
+`V010_CONTRADICTS_OFFICIAL_GUIDANCE`, cited the document and answered in Hindi; an
+ordinary message scored below the relevance floor and the agent reported itself
+"not applicable" instead of flooring the verdict; the ambiguous subscription-renewal
+message that exposed the aggregator gap (pattern `suspicious`, rules `benign`, fused
+score 0.283) now comes back `CAUTION`; and a critical-rule `SCAM` appeared as a
+provisional verdict 0.04s into the request. One caveat — the model used was
+`gemini-3.5-flash-lite`, because the default model's daily free quota was already
+spent, so the *plumbing* is verified live but this is not a measurement of the default
+model.
 
 Verified in a browser against a running backend: a Hindi scam auto-detected and
 rendered entirely in Hindi; the same text with Tamil forced rendered in Tamil and
@@ -347,7 +363,9 @@ show its abstain rate honestly instead of it being invisible inside
 precision/recall. The mock pattern agent only knows English keywords, so the
 non-English rows mostly reflect what the **rules** catch in those languages; they
 say nothing about the real model's multilingual ability. That is also unmeasured:
-no `--live` run has been completed yet (free-tier quota).
+the only `--live` run so far is a 3-case smoke test (3/3 correct, after retries, on
+`gemini-3.5-flash-lite`) that exercised the harness and the new error recording, not
+a measurement — a real `--live` run is quota-bound (20 requests/day per model).
 
 ## Known limitations
 
@@ -369,9 +387,20 @@ Stated plainly, not buried:
   wired in, but the three documents it ships with are hand-written summaries, not
   regulator text, and none carries a URL. Until the real RBI/NPCI/DoT documents are
   ingested its citations are not authoritative, and its retrieval quality (and how
-  often it correctly abstains) against a real corpus is unmeasured. pgvector
+  often it correctly abstains) against a real corpus is unmeasured beyond the small
+  placeholder-corpus score check described under the setup section. pgvector
   retrieval on a real Postgres has not been verified in this environment (Docker
   would not start); the SQLite path, the migration and all the logic are.
+- **Model calls are often slower than the agents' timeouts allow.** Timed with
+  `gemini-3.5-flash-lite` on the free tier, one afternoon: calls took 1.1s, 7–11s, and
+  once failed with a 503 "high demand" after 7.9s — against a 4.0s limit for the
+  pattern agent and 6.5s for verification. In live runs roughly half the model calls
+  timed out. The system degrades as designed (honest "couldn't fully check" CAUTION;
+  a critical rule still decides on its own; the UI shows which checks completed), but
+  it means free-tier use will often get the rules-only answer plus a warning. The
+  limits are a latency-versus-availability decision that has not been retuned on one
+  afternoon's data; measure on your own key and time of day. (Opening a new client per
+  call was tested as a cause and rejected: embedding calls were 0.5s either way.)
 - **A "never share your PIN" warning near the word "refund" fires R001.** The
   original English rule — and, by design, its Tamil/Hindi/romanised variants — flags
   a legitimate bank warning that puts "PIN" within ~50 characters of

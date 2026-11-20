@@ -391,3 +391,24 @@ at CAUTION (decision 15 — "not applicable" is not a failure); (3) it assumed a
 could reach the database, but `build_suraksha_graph()` took no engine, so it now
 takes the app's sessionmaker. Citations also initially used a renamed field to slip
 past the output validator; review rejected that (decision 16).
+
+---
+
+### 16. `checks_run` listed checks that had timed out
+
+**Symptom:** a live request where both the pattern agent (4.0s limit) and the
+verification agent (6.5s budget) timed out still returned
+`checks_run=["pattern","rules","verification"]`, so the UI's "Checks run:" line told the
+user an AI analysis and a guidance check had happened when neither had.
+
+**Root cause:** `checks_run` was built from every agent that produced a finding,
+failed or not (it already excluded not-applicable agents after M6). The same
+semantics let a failed screenshot extraction count as "screenshot reading" having run,
+and a test (`test_image_extraction_failure_floors_at_caution...`) asserted exactly that.
+
+**How found:** driving the real stack with live models. The mocked tests never
+produced a failed agent next to a successful verdict, so nothing exercised it.
+
+**Fixed:** `checks_run` now lists only checks that produced a real result (anything with
+`signal="unknown"` — failed or not-applicable — is absent); the failed-vision test and
+the agent-timeout graph test now assert that.

@@ -452,6 +452,16 @@ is relevant is a property of the message, known only after retrieval, so it can'
 be decided at registration time (decision 9's startup split covers "no corpus at
 all", which does keep the agent unregistered).
 
+**Calibration, measured live (not assumed):** the relevance floor defaults to `0.65`
+(`RAG_MIN_SCORE`). Against the 11-chunk placeholder corpus embedded with
+`gemini-embedding-001`, scam messages' best chunk scored 0.69–0.76 — English, Hindi,
+Tamil and Hinglish alike, so retrieval works cross-lingually (a Hindi message
+retrieved the right *English* document) — ordinary legitimate messages 0.58–0.62,
+and a legitimate OTP warning, topically on point, 0.68. The original 0.6 let
+borderline legitimate messages through to a model call; 0.65 separates this sample
+and saves quota. It is **11 messages against a placeholder corpus**: retune against
+the real corpus before trusting the margin.
+
 Consequences worth knowing: the graph's per-agent timeout moved 5.0s → 8.0s because
 the agent makes two sequential network calls (embed, then generate) inside its own
 6.5s budget; the pattern agent's inner 4.0s is unchanged and the nesting rule (inner

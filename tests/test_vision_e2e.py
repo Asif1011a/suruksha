@@ -91,7 +91,8 @@ async def test_image_extraction_failure_floors_at_caution_with_distinct_reason()
     response = result["response"]
     assert response["verdict"]["level"] == "CAUTION"
     assert any(r["code"] == "V001_IMAGE_UNREADABLE" for r in response["reasons"])
-    assert "vision" in response["checks_run"]
+    # The extraction FAILED, so no screenshot reading was done: it is not a check that ran.
+    assert "vision" not in response["checks_run"]
 
 
 @pytest.mark.asyncio

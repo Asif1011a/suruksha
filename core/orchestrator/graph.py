@@ -21,7 +21,7 @@ from typing import Any
 
 from langgraph.graph import END, START, StateGraph
 
-from core.agents.base import Agent, AgentFinding, Reason, is_failed, is_not_applicable
+from core.agents.base import Agent, AgentFinding, Reason, is_failed
 from core.guardrails.output_validator import validate
 from core.language.detect import detect_language
 from core.orchestrator.aggregator import aggregate
@@ -234,7 +234,12 @@ def make_respond_node(config: DomainConfig) -> Callable[[CaseState], Coroutine[A
         # agents (see domains/suraksha/register.py::select_agents) never appear
         # here, so a rules-only response is never presented as if the full
         # pipeline ran.
-        checks_run = sorted({finding.agent for finding in state["findings"] if not is_not_applicable(finding)})
+        # Only checks that actually produced a result. An agent that timed out or
+        # errored did NOT run a check -- listing it would tell the user (and the
+        # UI's "Checks run:" line) that an AI analysis happened when it didn't
+        # (seen live: both model calls timed out, yet checks_run still named them).
+        # Not-applicable agents are likewise absent: they had nothing to check.
+        checks_run = sorted({finding.agent for finding in state["findings"] if finding.signal != "unknown"})
 
         # A CAUTION verdict with an empty reasons list would otherwise pair a
         # warning icon with "Some red flags were found" (verdict.caution) even

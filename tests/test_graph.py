@@ -144,6 +144,7 @@ async def test_graph_agent_timeout_yields_unknown_and_caution_floor(monkeypatch)
     # depending on the real Suraksha copy tested separately below.
     assert result["response"]["reasons"] == []
     assert result["response"]["verdict_message"] == "verdict.caution_check_incomplete"
+    assert result["response"]["checks_run"] == []  # the timed-out agent did not run a check
 
 
 @pytest.mark.asyncio

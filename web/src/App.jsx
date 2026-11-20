@@ -211,8 +211,9 @@ export default function App() {
   const fileInputRef = useRef(null);
 
   // The page's own text follows the user's choice; on "auto" it stays English
-  // until a check comes back, then matches the language that check was rendered in.
-  const uiLang = language !== "auto" ? language : renderLanguage(result?.language);
+  // until a check (or an early critical-rule verdict) comes back, then matches the
+  // language that was rendered in.
+  const uiLang = language !== "auto" ? language : renderLanguage((result ?? provisional)?.language);
   const t = STRINGS[uiLang];
 
   useEffect(() => {

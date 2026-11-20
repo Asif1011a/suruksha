@@ -23,7 +23,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from core.memory.models import CorpusChunk
 
-DEFAULT_MIN_SCORE = 0.6
+# Calibrated on real gemini-embedding-001 scores against the 11-chunk placeholder
+# corpus (docs/DESIGN_DECISIONS.md decision 15): scam messages' best chunk scored
+# 0.69-0.76 (English, Hindi, Tamil and Hinglish alike); ordinary legitimate
+# messages 0.58-0.62; an OTP-warning message, topically on point, 0.68. 0.65 sits
+# between those. A SMALL sample against a placeholder corpus -- retune against the
+# real corpus with RAG_MIN_SCORE; the floor exists so the least-bad chunk from an
+# irrelevant corpus is never used, and so an ordinary message doesn't spend a model call.
+DEFAULT_MIN_SCORE = 0.65
 DEFAULT_TOP_K = 4
 
 

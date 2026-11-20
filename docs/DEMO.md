@@ -207,5 +207,9 @@ message, so warm the cache (step 5) the same way.
   critical rule (`docs/BUGS_FOUND.md` bug 11) — a deliberate trade-off, not an oversight.
 - The `--live` accuracy numbers don't exist yet (free-tier quota); the mock numbers
   measure the pipeline, not the model.
+- On the free tier the model is often slow: calls sometimes exceed the 4s limit and
+  that check reports "couldn't complete" in the progress list. That is the system being
+  honest, not broken — a critical-rule `SCAM` still stands on its own — but warm the
+  cache (step 5) before a demo so the audience doesn't watch it happen.
 - If asked about anything unbuilt: say so. `README.md`'s Known limitations is the
   canonical list.
