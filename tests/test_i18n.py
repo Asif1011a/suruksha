@@ -136,11 +136,15 @@ def test_an_invalid_hint_is_ignored_in_favour_of_detection() -> None:
     assert _run(SCAM_HI, hint="klingon")["language"] == "hi"
 
 
-def test_the_rules_follow_the_chosen_language_not_just_the_output_language() -> None:
-    # Hindi text, but the user insists on English: the Hindi variant does not
-    # run, so no rule fires -- override means override, in both directions.
-    response = _run(SCAM_HI, hint="en")
-    assert response["reasons"] == []
+@pytest.mark.parametrize("hint", ["en", "ta", "hi"])
+def test_the_override_never_removes_detection_only_the_output_language(hint: str) -> None:
+    # A Hindi scam with the WRONG language chosen must still be caught -- found
+    # by driving the UI (Hindi text, "Tamil" selected, came back SAFE). The
+    # override picks the output language and may ADD rule variants, never subtract.
+    response = _run(SCAM_HI, hint=hint)
+    assert response["verdict"]["level"] == "SCAM"
+    assert response["reasons"][0]["code"] == "R001_PIN_TO_RECEIVE"
+    assert response["language"] == hint  # ...rendered in the language the user asked for
 
 
 # --- channel data is never translated ---------------------------------------------------------------------------
@@ -186,12 +190,13 @@ def test_api_detects_language_and_reports_it(monkeypatch) -> None:
     assert body["verdict_message"] == _load("hi")["verdict.scam"]
 
 
-def test_api_lang_field_overrides_detection(monkeypatch) -> None:
+def test_api_lang_field_overrides_the_output_language_but_not_detection(monkeypatch) -> None:
     _offline(monkeypatch)
     with TestClient(app) as client:
         body = client.post("/v1/check", data={"text": SCAM_TA, "lang": "en"}).json()
-    assert body["language"] == "en"
-    assert body["reasons"] == []  # Tamil variant did not run: the user said English
+    assert body["language"] == "en"  # answered in English, as asked...
+    assert body["verdict"]["level"] == "SCAM"  # ...but the Tamil scam is still caught
+    assert body["reasons"][0]["message"] == _load("en")["rule.pin_to_receive"]
 
 
 def test_api_lang_auto_means_detect(monkeypatch) -> None:

@@ -6,8 +6,9 @@ from pathlib import Path
 from typing import ClassVar
 
 from core.agents.base import Agent, AgentFinding, Evidence, Reason
+from core.language.detect import detect_language
 from core.orchestrator.state import CaseState
-from core.rules.engine import evaluate, load_rulepacks
+from core.rules.engine import FiredRule, evaluate, load_rulepacks
 
 RULEPACKS_DIR = Path(__file__).resolve().parent.parent / "rulepacks"
 
@@ -17,6 +18,31 @@ _SIGNAL_RANK = {"benign": 0, "suspicious": 1, "malicious": 2}
 # rulepack only covers known scam patterns. M2's aggregator weights findings by
 # confidence, so this stays low rather than reading as a confident "safe" signal.
 _NO_MATCH_CONFIDENCE = 0.2
+
+
+def _evaluate_for_languages(rulepack: list[dict], text: str, state: CaseState) -> list[FiredRule]:
+    """Evaluate under the state's language AND the language detected from the
+    text, merging what fires.
+
+    `state["language"]` can be the user's explicit choice (it controls the
+    output language), and a user can choose wrongly -- or detection can be wrong
+    the other way. If the choice also decided which rule variants run, picking
+    the wrong language would silently remove detection and a scam would come back
+    SAFE (found by driving the UI: Hindi scam text with "Tamil" selected). So an
+    override only ever ADDS coverage; it never subtracts the variants that
+    detection alone would have run.
+    """
+    chosen = state.get("language") or "en"
+    languages = [chosen]
+    detected = detect_language(text)
+    if detected != chosen:
+        languages.append(detected)
+
+    fired: dict[str, FiredRule] = {}
+    for language in languages:
+        for rule in evaluate(rulepack, text, language):
+            fired.setdefault(rule.id, rule)
+    return list(fired.values())
 
 
 class RulesAgent(Agent):
@@ -31,7 +57,7 @@ class RulesAgent(Agent):
         try:
             text = state.get("extracted_text") or ""
             rulepack = load_rulepacks(self._rulepacks_dir)
-            fired = evaluate(rulepack, text, state.get("language") or "en")
+            fired = _evaluate_for_languages(rulepack, text, state)
         except Exception as exc:  # noqa: BLE001 -- agents never raise
             return AgentFinding(
                 agent=self.name,
