@@ -18,7 +18,7 @@ as a bare substring inside unrelated words — "shipped", "confirmed" — instea
 a whole word, because the pattern had no `\b` word-boundary anchor.
 
 **How found:** caught during pre-commit review of the hard-negative corpus, before
-the M0 commit (`1a2fc27`) ever landed. Rather than patching R004 alone, this led to
+the M0 commit (`3afb068`) ever landed. Rather than patching R004 alone, this led to
 building `core/rules/engine.py::_check_alternation_anchoring()`, a load-time
 validator that now rejects any short (<4 char) unanchored alternation branch across
 *every* `text_matches` rule, so the same class of bug can't reappear silently in a
@@ -39,7 +39,7 @@ instead of normalizing by the summed weight of agents that participated that run
 
 **How found:** the math didn't reconcile against the documented thresholds while
 directly testing the aggregator against a known R007 case during M2 development.
-Fixed in `d9e39d3`: normalize by participating agents' summed weight, with the
+Fixed in `fc89252`: normalize by participating agents' summed weight, with the
 unknown-floor kept as a fully independent check unaffected by the normalization.
 
 ---
@@ -47,7 +47,7 @@ unknown-floor kept as a fully independent check unaffected by the normalization.
 ### 3. The always-benign mock invalidating a previous fix
 
 **Symptom:** the original `--mock-llm` pattern-agent stub always returned `"benign"`
-regardless of input. When commit `064b83c` (`BENIGN_WEIGHT_MULTIPLIER`) needed to be
+regardless of input. When commit `60217ea` (`BENIGN_WEIGHT_MULTIPLIER`) needed to be
 verified against mocked evals, its own test scenario — one suspicious agent plus one
 genuinely benign one — was unreachable through the mock harness, because the mock
 could never disagree with anything.
@@ -58,7 +58,7 @@ produce a realistic, signal-bearing disagreement.
 
 **How found:** discovered while trying to confirm the benign-weight fix's effect
 through `--mock-llm` — the stub structurally could not exercise the scenario the fix
-was written for. Fixed in `d272297`: a deterministic, signal-aware keyword
+was written for. Fixed in `2e5ebc2`: a deterministic, signal-aware keyword
 classifier (phishing/urgency/impersonation markers) plus a stable-hash
 `--mock-error-rate` flip, so mocked evals now genuinely exercise agent disagreement
 in the aggregator instead of assuming a perfect (or perfectly useless) stand-in.
@@ -80,7 +80,7 @@ failure was invisible from where anyone would naturally look for it.
 
 **How found:** caught by hand while validating M5's image cases mid-build — every
 image case showing `CAUTION` regardless of its labeled category was the tell. Fixed
-in `be3b067`: fake image bytes are now prefixed with the real `PNG_MAGIC` signature
+in `17c827a`: fake image bytes are now prefixed with the real `PNG_MAGIC` signature
 (exported as a public constant from `core/vision/extract.py` specifically for this),
 which `validate_image()` accepts and the mock vision caller strips back off.
 
@@ -102,8 +102,8 @@ actually *reachable*.
 **How found:** while investigating a live-testing report that a legitimate bank SMS
 was returning `CAUTION` with "no red flags matched" under the live pattern agent —
 traced through to a direct probe of the model endpoint, which returned an explicit
-404. Fixed in two parts: `2203f1b` switched the default to a floating alias
-(`gemini-flash-latest`) instead of a pinned snapshot, and `f8cd78d` added a one-time
+404. Fixed in two parts: `f92c8f7` switched the default to a floating alias
+(`gemini-flash-latest`) instead of a pinned snapshot, and `4534868` added a one-time
 startup check (`core/llm_provider.py`) that verifies the configured model is
 reachable *before* registering the pattern agent, reporting the specific reason via
 `/healthz`'s `degraded_reason` instead of silently degrading every request forever.
@@ -128,7 +128,7 @@ distinguished "the model is excellent" from "the model never actually ran."
 completely wrong on the other, within a single run) was the first tell. Confirmed by
 re-probing the exact same legit-case texts individually outside the eval harness
 (which returned correct `"benign"` classifications), then reproducing the specific
-429/timeout error through the full pipeline directly. Fixed in `b9472c9`: abstention
+429/timeout error through the full pipeline directly. Fixed in `6fe5eec`: abstention
 scored as a separate bucket entirely excluded from precision/recall (see
 `docs/DESIGN_DECISIONS.md` decision 12), plus real quota protection added to the
 harness (on-disk cache, `--delay`, `--limit`, backoff-on-429) so the underlying cause
@@ -155,7 +155,7 @@ all — not just for that file, for the entire run.
 
 **How found:** running `mypy .` for the first time, unscoped, as part of a
 housekeeping pass explicitly asking to "run the full suite plus ruff and mypy" — it
-hit the fatal error before reaching a single real finding. Fixed in `7b54f07`:
+hit the fatal error before reaching a single real finding. Fixed in `ba6eac8`:
 `explicit_package_bases = true` and `mypy_path = [".", "tests"]` in `pyproject.toml`,
 which also incidentally fixed two unrelated `from conftest import ...` resolution
 errors in test files (`tests/test_pattern_agent.py`, `tests/test_hard_negatives_live.py`)
@@ -166,7 +166,7 @@ runtime under pytest's own path injection, but mypy could never see that resolut
 
 ### 8. `evals/run_evals.py` never loaded `.env` — a third (then fourth) entry point silently skipping it
 
-**Symptom:** even after `a7afd0d` fixed `api/main.py` and `migrations/env.py` to
+**Symptom:** even after `8bbfb11` fixed `api/main.py` and `migrations/env.py` to
 load `.env` at startup, `python evals/run_evals.py --live` still read
 `MODEL_API_KEY`/`MODEL_NAME` from the raw process environment, not `.env`. A
 correctly-configured `.env` appeared to work everywhere *except* the eval harness,
@@ -230,7 +230,7 @@ string silently overrode the documented default at all four call sites across
 `README.md` and `.env.example`, with no other project knowledge — the standard
 "leave it blank" path anyone would take on a first setup ran straight into this.
 
-**Fixed in `83cf67c`:** every affected read switched from `os.environ.get(key,
+**Fixed in `b7908f9`:** every affected read switched from `os.environ.get(key,
 default)` to `os.environ.get(key) or default`, which falls back on blank as well as
 on absent. Verified the fix resolves `/healthz` to `"status":"ok"` against both a
 fresh SQLite-backed and a fresh Postgres-backed setup.
@@ -322,7 +322,7 @@ rules that would have fired.
 mismatched language — not by an automated test; the first version of the tests even
 asserted the buggy behaviour ("override means override").
 
-**Fixed in `210b72b`:** the rules agent evaluates under the chosen/state language
+**Fixed in `9e40a75`:** the rules agent evaluates under the chosen/state language
 **and** the language detected from the text and merges what fires, so an override
 can add rule variants but never subtract them. Tests now assert, for every wrong
 choice at graph and API level, that the scam is still `SCAM` and is rendered in the
@@ -371,7 +371,7 @@ produced an empty model name in the cache key.
 toward a non-retryable error — which was `.env` still pinning the retired
 `gemini-1.5-flash`.
 
-**Fixed in `cf859d3`:** `EvalResult.error` and the cache record the underlying
+**Fixed in `7d59509`:** `EvalResult.error` and the cache record the underlying
 `AgentFinding.error`; distinct causes are printed grouped and counted and saved as
 `abstention_errors`; cached abstentions are reported, not re-called, unless
 `--retry-abstained`; `503`/`UNAVAILABLE`/"high demand" are retryable; both `MODEL_NAME`

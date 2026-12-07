@@ -12,7 +12,7 @@ here is a general principle stated in the abstract.
 **Chosen:** `core/rules/engine.py` evaluates a YAML rulepack
 (`domains/suraksha/rulepacks/*.yaml`) with zero LLM calls — `RulesAgent`
 (`domains/suraksha/agents/rules_agent.py`) is the first agent in the system (commit
-`1a2fc27`, M0) and remains model-free through every later milestone.
+`3afb068`, M0) and remains model-free through every later milestone.
 
 **Alternative:** classify everything with an LLM from the start, or have an LLM
 generate/evaluate the rules.
@@ -47,10 +47,10 @@ users act on — non-reproducible: the same set of findings could fuse different
 a different call, with no way to audit why. The aggregator's own docstring names this
 directly as one of three defensible decisions kept "exactly as specified." Concretely,
 this is also what made two real bugs debuggable with a clean mathematical argument
-instead of prompt archaeology: `d9e39d3` (a lone rules finding could never
+instead of prompt archaeology: `fc89252` (a lone rules finding could never
 mathematically cross the CAUTION threshold before normalizing by participating
 weight — `0.5 × 0.5 × 0.75 = 0.1875` for a real R007 case, provably below `0.35`) and
-`064b83c` (`BENIGN_WEIGHT_MULTIPLIER`, decision 6). Neither fix would have been
+`60217ea` (`BENIGN_WEIGHT_MULTIPLIER`, decision 6). Neither fix would have been
 provable, only "seemed to help," if fusion were itself a model call.
 
 ---
@@ -94,7 +94,7 @@ full pipeline ran when it didn't. A `CAUTION` floor means "I couldn't fully chec
 this" instead of a possibly-wrong `SAFE`. The same asymmetry is encoded numerically
 in `core/evals/metrics.py::FN_WEIGHT = 5.0` — a missed scam is scored five times worse
 than a false alarm, because a missed scam costs someone their savings and a false
-alarm costs a moment of annoyance. Commit `b0711be` closed the one honesty gap this
+alarm costs a moment of annoyance. Commit `da9d519` closed the one honesty gap this
 left: a `CAUTION`-via-unknown-floor used to render the same "some red flags were
 found" copy as a genuine detection; it now says "couldn't fully check this" instead,
 so the floor doesn't read as an unexplained accusation.
@@ -111,7 +111,7 @@ weighted score computes to.
 **Alternative:** lower the global `CAUTION_SCORE_THRESHOLD` (`0.35`) until the
 under-scoring cases cross it.
 
-**Why rejected:** commit `678d54b` has the exact numbers that make this concrete.
+**Why rejected:** commit `1bf0447` has the exact numbers that make this concrete.
 `kyc_phishing`'s typical case — rules `suspicious/0.75` + pattern `suspicious/0.6`,
 both agents independently agreeing something is wrong — scored `0.346875`, missing
 the `0.35` cutoff by `0.003125`. Nudging the global threshold down by `0.02` would
@@ -134,7 +134,7 @@ with zero new false positives across all 48 legit cases.
 (not its confidence) before it enters either side of the weighted-fusion fraction.
 
 **Alternative:** leave benign findings at full weight — what the system did before
-commit `064b83c`.
+commit `60217ea`.
 
 **Why rejected:** a benign finding's numerator contribution is already `0`
 (`signal_value("benign") == 0`), but before this fix its *full weight still counted
@@ -171,7 +171,7 @@ single worst possible outcome this project could produce. A prompt instruction i
 *advisory* — the model can still deviate under adversarial pressure or a bad day, and
 nothing downstream would catch it. Checking structurally after generation makes this
 a *guarantee*, not a probability: it does not matter what the model outputs, only
-what's actually present in `OFFICIAL_CHANNELS` can reach the user. Commit `fa98f5a`'s
+what's actually present in `OFFICIAL_CHANNELS` can reach the user. Commit `bac3801`'s
 tests confirm this concretely — an injected phone number and an injected URL are both
 caught and trigger the fallback, not a warning.
 
@@ -212,7 +212,7 @@ never added to the agent list — never registered, never run, never contributes
 **Alternative:** always register every agent regardless of configuration, and let an
 unconfigured one fail into `unknown` the same way a runtime failure would.
 
-**Why rejected:** commit `1125dd9` names the exact problem this conflates: "this
+**Why rejected:** commit `891155a` names the exact problem this conflates: "this
 system isn't fully configured" and "this system is configured but something just
 broke" are very different situations that both looked identical under the old
 behavior — every single check on an unconfigured system silently degraded to
@@ -221,7 +221,7 @@ and then failed on every call. The distinction is made observable at every layer
 just internally consistent: `select_agents()` logs at `WARNING` (visible with no
 logging config), `GET /healthz` reports `active_agents` and `degraded_reason`, and
 every response carries `checks_run` so a rules-only verdict is never presented as if
-the full pipeline ran. Commit `f8cd78d` later extended the same principle one level
+the full pipeline ran. Commit `4534868` later extended the same principle one level
 deeper: a *present* `MODEL_API_KEY` pointing at a retired/misspelled `MODEL_NAME`
 (exactly what happened when `gemini-1.5-flash` was retired out from under this
 project) is now caught by a live startup check too, rather than registering an agent
@@ -291,7 +291,7 @@ verdict as a "flagged"/positive prediction, the same as a genuine `SCAM`/`CAUTIO
 classification.
 
 **Why rejected:** this is the bug that motivated the fix, not a hypothetical. A live
-eval run against a rate-limited free-tier API key (`evals/results/bb2793a-live.json`)
+eval run against a rate-limited free-tier API key (`evals/results/eab857f-live.json`)
 produced **p95 latency 4020ms and a 100% false-positive rate on all three legit
 categories**, while showing a **perfect 1.00/1.00 on all three scam categories in the
 same run**. Root cause: the pattern agent was hitting client-side timeouts before the
@@ -300,7 +300,7 @@ which happened to *coincidentally match* scam ground truth (making a completely 
 classifier look perfect) while being *genuinely wrong* on every legit case (same
 floor, opposite ground truth). Scoring an abstention as a real prediction meant the
 eval literally could not distinguish "the model is excellent" from "the model never
-ran at all." Commit `b9472c9` fixed the scoring; the cache from that exact incident
+ran at all." Commit `6fe5eec` fixed the scoring; the cache from that exact incident
 (4 of 15 cached entries abstained, latencies clustered at `4008–4020ms`, the client
 timeout wall) is still sitting in the repo as direct forensic evidence.
 
@@ -348,7 +348,7 @@ a silent `SAFE` or a raw error.
 phishing against Indian banking conventions — is never measured anywhere; you'd be
 trusting general capability with no number behind it. Here, `R001`'s recall on the
 `upi_pin` category is a tracked, improvable number (`0.50 → 0.90` after commit
-`3cec25d` expanded its verb coverage, with the three remaining misses individually
+`d62b860` expanded its verb coverage, with the three remaining misses individually
 identified — two exceed the 40-character action-word window, one is Hindi-only
 phrasing with no matched verb), against a 135-case golden set with zero false
 positives across all three legit categories in the current mock baseline. That's a
